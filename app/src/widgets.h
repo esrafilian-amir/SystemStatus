@@ -149,7 +149,7 @@ bool rerendered = false;
         shift_P_ = Wp - W;
         contentSize_ = plot_.size();
         contentDark_ = Col::g_dark;
-        content_ = QPixmap(Wp, H);
+        content_ = QPixmap(Wp + shift_P_, H);   // one spare spacing at the right, for samples that arrive late
         content_.fill(Qt::transparent);   // only the lines scroll; background and grid live in the static decor layer, underneath
         QPainter p(&content_);
         const QRect rc(0, 0, Wp, H);
@@ -346,7 +346,12 @@ bool rerendered = false;
 
     int scrollOffset() const {
         if (shift_P_ <= 0 || dirty_) return 0;
-        const double ph = std::min(1.0, double(age_.elapsed()) / (1000.0 * step_));
+        // Position = wall-clock time since the newest plotted bucket began, in sample spacings. It depends only on the time of
+        // day, so a late sample, a slow render or a timer hiccup can never make the plot stand still; the swap to freshly
+        // rendered content (which is shifted by exactly one spacing) is seamless. Up to two spacings are allowed.
+        const double bs = 1000.0 * std::max(1, step_);
+        const double start = double(end_ / std::max(1, step_)) * bs;
+        const double ph = std::min(2.0, std::max(0.0, (double(QDateTime::currentMSecsSinceEpoch()) - start) / bs));
         return int(std::lround(ph * shift_P_));
     }
 

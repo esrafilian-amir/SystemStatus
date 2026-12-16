@@ -168,7 +168,7 @@ public:
     bool turboOff() const { return turboAvailable() && readSmall(turboPath) == (turboInverted ? "0" : "1"); }
     const char *turboOffValue() const { return turboInverted ? "0" : "1"; }
     const char *turboOnValue() const { return turboInverted ? "1" : "0"; }
-    static constexpr const char *kTurboConf = "/etc/tmpfiles.d/cpustat-no-turbo.conf";
+    static constexpr const char *kTurboConf = "/etc/tmpfiles.d/systemstatus-no-turbo.conf";
 
     void sample() {
         double now = monoNow();

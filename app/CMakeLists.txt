@@ -4,7 +4,7 @@ file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/../VERSION APP_VER LIMIT_COUNT 1)
 if(NOT APP_VER)
   set(APP_VER "dev")
 endif()
-project(cpustat-app LANGUAGES CXX)
+project(systemstatus LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,9 +16,9 @@ set(CMAKE_CXX_FLAGS_RELEASE "-O2 -DNDEBUG -ffunction-sections -fdata-sections")
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
-add_executable(cpustat-app src/main.cpp src/sampler.h src/history.h src/widgets.h)
-target_compile_definitions(cpustat-app PRIVATE APP_VERSION="${APP_VER}")
-target_link_libraries(cpustat-app PRIVATE Qt6::Widgets)
-target_link_options(cpustat-app PRIVATE -Wl,--as-needed -Wl,--gc-sections)
+add_executable(systemstatus src/main.cpp src/sampler.h src/history.h src/widgets.h)
+target_compile_definitions(systemstatus PRIVATE APP_VERSION="${APP_VER}")
+target_link_libraries(systemstatus PRIVATE Qt6::Widgets)
+target_link_options(systemstatus PRIVATE -Wl,--as-needed -Wl,--gc-sections)
 
-install(TARGETS cpustat-app RUNTIME DESTINATION bin)
+install(TARGETS systemstatus RUNTIME DESTINATION bin)

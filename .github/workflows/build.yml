@@ -23,22 +23,22 @@ jobs:
         run: |
           cmake -S app -B app/build -DCMAKE_BUILD_TYPE=Release
           cmake --build app/build -j"$(nproc)"
-          strip app/build/cpustat-app
+          strip app/build/systemstatus
 
       - name: Package (tar.gz)
         run: |
-          mkdir -p dist/cpustat
-          cp app/build/cpustat-app VERSION cpustat cpustat.svg install.sh uninstall.sh README.md \
-             cpustat-app.desktop.in cpustat-terminal.desktop.in dist/cpustat/
-          cp -r icons dist/cpustat/
-          tar -czf cpustat-linux-x86_64.tar.gz -C dist cpustat
+          mkdir -p dist/systemstatus
+          cp app/build/systemstatus VERSION systemstatus-tui systemstatus.svg install.sh uninstall.sh README.md \
+             systemstatus.desktop.in systemstatus-tui.desktop.in dist/systemstatus/
+          cp -r icons dist/systemstatus/
+          tar -czf systemstatus-linux-x86_64.tar.gz -C dist systemstatus
 
       - name: Package (.deb)
         id: deb
         run: |
           # The version grows with every build so that 'apt upgrade' sees new builds as newer.
           DEBVER="$(cat VERSION)+$(date -u +%Y%m%d)"
-          packaging/build-deb.sh app/build/cpustat-app "$DEBVER" "systemstatus_${DEBVER}_amd64.deb"
+          packaging/build-deb.sh app/build/systemstatus "$DEBVER" "systemstatus_${DEBVER}_amd64.deb"
           cp "systemstatus_${DEBVER}_amd64.deb" systemstatus_amd64.deb      # fixed name for the "latest" download URL
           echo "debfile=systemstatus_${DEBVER}_amd64.deb" >> "$GITHUB_OUTPUT"
           echo "DEBFILE=systemstatus_${DEBVER}_amd64.deb" >> "$GITHUB_ENV"
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest cpustat-linux-x86_64.tar.gz systemstatus_amd64.deb "$DEBFILE" \
+          gh release create latest systemstatus-linux-x86_64.tar.gz systemstatus_amd64.deb "$DEBFILE" \
             --title "System Status v$(cat VERSION) (build $(date -u +%Y-%m))" \
             --notes "Automatic monthly build (Qt 6, Ubuntu 24.04). Install: sudo apt install ./systemstatus_amd64.deb   (or add the apt repository, see the README)." \
             --latest

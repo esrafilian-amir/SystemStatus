@@ -1,8 +1,8 @@
 #!/bin/bash
-# cpustat - modern live CPU dashboard (temp + freq per logical CPU). Ctrl+C to exit.
+# systemstatus-tui - modern live CPU dashboard (temp + freq per logical CPU). Ctrl+C to exit.
 
 VERSION=1.0   # kept in step with the VERSION file by install.sh
-case "$1" in --version|-V) echo "cpustat $VERSION"; exit 0;; esac
+case "$1" in --version|-V) echo "systemstatus-tui $VERSION"; exit 0;; esac
 interval="${1:-1}"
 sys=/sys/devices/system/cpu
 total=$(ls -d $sys/cpu[0-9]* | wc -l)
@@ -32,7 +32,7 @@ tempcolor() {   # $1 = millidegrees
 # turbo switch: Intel intel_pstate/no_turbo (1 = off) or the generic cpufreq/boost (0 = off; AMD, acpi-cpufreq)
 NT=/sys/devices/system/cpu/intel_pstate/no_turbo; OFFV=1; ONV=0
 if [ ! -e "$NT" ] && [ -e /sys/devices/system/cpu/cpufreq/boost ]; then NT=/sys/devices/system/cpu/cpufreq/boost; OFFV=0; ONV=1; fi
-TCONF=/etc/tmpfiles.d/cpustat-no-turbo.conf
+TCONF=/etc/tmpfiles.d/systemstatus-no-turbo.conf
 
 # [T] key: permanently disable / re-enable Turbo Boost (needs sudo)
 toggle_turbo() {

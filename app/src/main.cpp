@@ -279,7 +279,7 @@ public:
             head->addWidget(b);
         }
         connect(grp, &QButtonGroup::idClicked, this, [this](int id) { range_ = id; refresh(); });
-        if (const char *e = getenv("CPUSTAT_RANGE")) if (auto *rb = grp->button(atoi(e))) { rb->setChecked(true); range_ = atoi(e); }   // test hook
+        if (const char *e = getenv("SYSTEMSTATUS_RANGE")) if (auto *rb = grp->button(atoi(e))) { rb->setChecked(true); range_ = atoi(e); }   // test hook
         root->addLayout(head);
 
         auto *content = new QWidget;
@@ -456,7 +456,7 @@ private:
     QSystemTrayIcon *tray_ = nullptr;
     int range_ = 60;
     QList<QPushButton *> metricBtns_;
-    int cpuMetric_ = getenv("CPUSTAT_METRIC") ? atoi(getenv("CPUSTAT_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
+    int cpuMetric_ = getenv("SYSTEMSTATUS_METRIC") ? atoi(getenv("SYSTEMSTATUS_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;
     CpuLegend *legend_;
@@ -668,30 +668,30 @@ static void applyTheme(QApplication &app, bool dark) {
 
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-V")) { puts("System Status (cpustat-app) " APP_VERSION); return 0; }   // before any GUI start-up
+        if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-V")) { puts("System Status " APP_VERSION); return 0; }   // before any GUI start-up
     QApplication app(argc, argv);
     const QPalette sysPalette = app.palette();
-    app.setApplicationName("cpustat");
+    app.setApplicationName("systemstatus");
     app.setQuitOnLastWindowClosed(false);
     app.setStyle("Fusion");
     applyTheme(app, [&] {
-        const char *f = getenv("CPUSTAT_THEME");   // test hook: light | dark
+        const char *f = getenv("SYSTEMSTATUS_THEME");   // test hook: light | dark
         return f ? strcmp(f, "light") != 0 : detectDark(sysPalette);
     }());
 
     bool minimized = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--minimized")) minimized = true;
-        else if (!strcmp(argv[i], "--export-icons") && i + 1 < argc) {   // used by the packaging: writes cpustat-<size>.png
+        else if (!strcmp(argv[i], "--export-icons") && i + 1 < argc) {   // used by the packaging: writes systemstatus-<size>.png
             QDir().mkpath(argv[i + 1]);
-            for (int s : {16, 24, 32, 48, 64, 128, 256, 512}) drawIcon(s).save(QString("%1/cpustat-%2.png").arg(argv[i + 1]).arg(s));
+            for (int s : {16, 24, 32, 48, 64, 128, 256, 512}) drawIcon(s).save(QString("%1/systemstatus-%2.png").arg(argv[i + 1]).arg(s));
             return 0;
         }
-        else if (!strcmp(argv[i], "--help")) { puts("cpustat-app [--minimized] [--export-icons DIR] [--version]"); return 0; }
+        else if (!strcmp(argv[i], "--help")) { puts("systemstatus [--minimized] [--export-icons DIR] [--version]"); return 0; }
     }
 
     // single instance: if already running, ask it to show its window
-    QLockFile lock(QDir::temp().filePath(QString("cpustat-app-%1%2.lock").arg(getuid()).arg(getenv("CPUSTAT_SHOT") ? "-test" : "")));
+    QLockFile lock(QDir::temp().filePath(QString("systemstatus-%1%2.lock").arg(getuid()).arg(getenv("SYSTEMSTATUS_SHOT") ? "-test" : "")));
     lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) {
         qint64 pid;
@@ -737,12 +737,12 @@ int main(int argc, char **argv) {
     });
     arm();
 
-    // test hook: CPUSTAT_SHOT=/path/prefix saves screenshots of both tabs after a few seconds, then quits
-    if (const char *shot = getenv("CPUSTAT_SHOT")) {
+    // test hook: SYSTEMSTATUS_SHOT=/path/prefix saves screenshots of both tabs after a few seconds, then quits
+    if (const char *shot = getenv("SYSTEMSTATUS_SHOT")) {
         QString pre = shot;
-        const int secs = std::max(6, qEnvironmentVariableIntValue("CPUSTAT_SHOT_SECS") ?: 20);   // when to capture (default 20 s)
-        int sw = 0, sh = 0;                                                                        // CPUSTAT_SHOT_SIZE=WxH: window size for the screenshot
-        if (const char *sz = getenv("CPUSTAT_SHOT_SIZE"); sz && sscanf(sz, "%dx%d", &sw, &sh) == 2 && sw > 300 && sh > 300) win.resize(sw, sh);
+        const int secs = std::max(6, qEnvironmentVariableIntValue("SYSTEMSTATUS_SHOT_SECS") ?: 20);   // when to capture (default 20 s)
+        int sw = 0, sh = 0;                                                                        // SYSTEMSTATUS_SHOT_SIZE=WxH: window size for the screenshot
+        if (const char *sz = getenv("SYSTEMSTATUS_SHOT_SIZE"); sz && sscanf(sz, "%dx%d", &sw, &sh) == 2 && sw > 300 && sh > 300) win.resize(sw, sh);
         QTimer::singleShot((secs - 5) * 1000, [&win] { win.prepareShot(); });
         QTimer::singleShot(secs * 1000, [&win, pre] { win.grab().save(pre + "-window.png"); win.shot().save(pre + "-full.png"); QApplication::quit(); });
     }
@@ -752,7 +752,7 @@ int main(int argc, char **argv) {
     themeDebounce.setSingleShot(true);
     themeDebounce.setInterval(700);
     const QString dconfDir = QDir::homePath() + "/.config/dconf";
-    if (QDir(dconfDir).exists() && !getenv("CPUSTAT_THEME")) themeWatch.addPath(dconfDir);
+    if (QDir(dconfDir).exists() && !getenv("SYSTEMSTATUS_THEME")) themeWatch.addPath(dconfDir);
     QObject::connect(&themeWatch, &QFileSystemWatcher::directoryChanged, &themeDebounce, qOverload<>(&QTimer::start));
     QObject::connect(&themeDebounce, &QTimer::timeout, [&] {
         bool d = detectDark(sysPalette);

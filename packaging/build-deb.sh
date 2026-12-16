@@ -1,11 +1,11 @@
 #!/bin/bash
 # Builds the Debian package.
-# Usage: packaging/build-deb.sh <cpustat-app binary> <deb version> <output.deb>
-#   e.g. packaging/build-deb.sh app/build/cpustat-app 1.0+20270101 systemstatus_amd64.deb
+# Usage: packaging/build-deb.sh <systemstatus binary> <deb version> <output.deb>
+#   e.g. packaging/build-deb.sh app/build/systemstatus 1.0+20270101 systemstatus_amd64.deb
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 
-BIN=${1:?usage: build-deb.sh <cpustat-app binary> <version> <output.deb>}
+BIN=${1:?usage: build-deb.sh <systemstatus binary> <version> <output.deb>}
 DEBVER=${2:?missing version}
 OUT=${3:?missing output file}
 APPVER=$(head -n1 VERSION)
@@ -15,15 +15,15 @@ trap 'rm -rf "$root"' EXIT
 chmod 755 "$root"
 
 install -d "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/doc/systemstatus" "$root/DEBIAN"
-install -m 755 "$BIN" "$root/usr/bin/cpustat-app"
-sed "s/^VERSION=.*/VERSION=$APPVER/" cpustat > "$root/usr/bin/cpustat"; chmod 755 "$root/usr/bin/cpustat"
+install -m 755 "$BIN" "$root/usr/bin/systemstatus"
+sed "s/^VERSION=.*/VERSION=$APPVER/" systemstatus-tui > "$root/usr/bin/systemstatus-tui"; chmod 755 "$root/usr/bin/systemstatus-tui"
 install -m 755 packaging/systemstatus-update "$root/usr/bin/systemstatus-update"
-sed "s|@APP@|/usr/bin/cpustat-app|" cpustat-app.desktop.in > "$root/usr/share/applications/cpustat.desktop"
-chmod 644 "$root/usr/share/applications/cpustat.desktop"
+sed "s|@APP@|/usr/bin/systemstatus|" systemstatus.desktop.in > "$root/usr/share/applications/systemstatus.desktop"
+chmod 644 "$root/usr/share/applications/systemstatus.desktop"
 
-install -D -m 644 cpustat.svg "$root/usr/share/icons/hicolor/scalable/apps/cpustat.svg"
+install -D -m 644 systemstatus.svg "$root/usr/share/icons/hicolor/scalable/apps/systemstatus.svg"
 for n in 16 24 32 48 64 128 256 512; do
-  install -D -m 644 "icons/cpustat-$n.png" "$root/usr/share/icons/hicolor/${n}x${n}/apps/cpustat.png"
+  install -D -m 644 "icons/systemstatus-$n.png" "$root/usr/share/icons/hicolor/${n}x${n}/apps/systemstatus.png"
 done
 install -m 644 README.md "$root/usr/share/doc/systemstatus/README.md"
 install -m 644 LICENSE   "$root/usr/share/doc/systemstatus/copyright"
@@ -44,7 +44,7 @@ Description: Lightweight live system monitor (CPU, memory, network, disks)
  System Status shows per-thread CPU usage, temperature and frequency, memory,
  network and disk activity as smooth live graphs, with a Turbo Boost switch.
  It is written in C++ with Qt 6 and uses very little CPU and memory.
- Also installs "cpustat", a terminal version, and "systemstatus-update",
+ Also installs "systemstatus-tui", a terminal version, and "systemstatus-update",
  which installs newer releases from GitHub.
 CTRL
 

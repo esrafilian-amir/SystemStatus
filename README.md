@@ -2,13 +2,13 @@
 
 ![System Status: live CPU, memory, network and disk graphs (dark theme, 96-thread machine)](docs/screenshot.png)
 
-**Version 1.0** (see `VERSION`; `cpustat --version` and `cpustat-app --version` print it)
+**Version 1.0** (see `VERSION`; `systemstatus-tui --version` and `systemstatus --version` print it)
 
 Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
 (read/write MB/s, active time, capacity, temperature), with smooth, scrolling graphs of the last 30 s – 1 hour.
 
-* `cpustat-app` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). Light on resources: about 18 MB of private memory (including a full hour of history for 96 threads), no leaks (checked with the address/leak/undefined-behaviour sanitizers), ~0.4% of one core when hidden in the system tray, and roughly 10–15% of one core while the window is open and animating on a 96-thread machine (less on smaller CPUs).
-* `cpustat` – the same idea as a terminal dashboard.
+* `systemstatus` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). Light on resources: about 18 MB of private memory (including a full hour of history for 96 threads), no leaks (checked with the address/leak/undefined-behaviour sanitizers), ~0.4% of one core when hidden in the system tray, and roughly 10–15% of one core while the window is open and animating on a 96-thread machine (less on smaller CPUs).
+* `systemstatus-tui` – the same idea as a terminal dashboard.
 
 Both read `/sys` and `/proc` directly: no root, no daemon, no database.
 
@@ -34,7 +34,7 @@ sudo apt install /tmp/systemstatus.deb
 To update later, run `systemstatus-update` (installed with the package). It compares the newest release with the installed version and installs it if it is newer
 (`--check` only reports, `--yes` skips the question).
 
-Both options install `cpustat-app` (the window), `cpustat` (terminal version) and the menu entry **System Status** system-wide. Packages are built on Ubuntu 24.04 (Qt 6.4) for x86-64: they work on Ubuntu 24.04+ and current Linux Mint; older distributions need Option 3. The `pkexec` package (Recommends) is needed only for the Turbo Boost button.
+Both options install `systemstatus` (the window), `systemstatus-tui` (terminal version) and the menu entry **System Status** system-wide. Packages are built on Ubuntu 24.04 (Qt 6.4) for x86-64: they work on Ubuntu 24.04+ and current Linux Mint; older distributions need Option 3. The `pkexec` package (Recommends) is needed only for the Turbo Boost button.
 
 ### Option 3: from source or without root (any distribution)
 
@@ -49,7 +49,7 @@ It installs anything that is missing (Qt runtime or build tools, curl) with your
 `./install.sh --autostart` starts the app minimised in the tray at login so history keeps recording.
 It installs into `~/.local`. Uninstall: `./uninstall.sh`. Do not combine it with the apt package (two copies of the command).
 
-Then run `cpustat-app` or open **System Status** from the menu and pin it to the taskbar.
+Then run `systemstatus` or open **System Status** from the menu and pin it to the taskbar.
 
 ## Releases and the apt repository (for maintainers)
 
@@ -72,7 +72,7 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 
 * History is kept in memory for the last hour at 1 s resolution (long ranges show the mean per 5 s / 10 s); it is not saved to disk. Closing the window hides it to the tray (menu → *Quit* to exit), so history keeps recording.
 * Turbo Boost can be switched off permanently from the app (button) or terminal (key **T**). It asks for your password via polkit and writes
-  `/etc/tmpfiles.d/cpustat-no-turbo.conf`; switching it back on removes that file.
+  `/etc/tmpfiles.d/systemstatus-no-turbo.conf`; switching it back on removes that file.
 * Intel temperatures use the `coretemp` driver; AMD `k10temp` is read as a single package sensor.
 * NVMe temperatures work out of the box. SATA drive temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
 
@@ -80,9 +80,9 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 
 | Variable | Effect |
 |---|---|
-| `CPUSTAT_FPS` | Animation frame rate of the scrolling plots (default 30; lower it to save CPU) |
-| `CPUSTAT_DELAY_MS` | Display buffer in milliseconds (default 500): the plots run this far behind real time so late samples never leave a gap |
-| `CPUSTAT_THEME` | `light` or `dark`: override the desktop theme |
-| `CPUSTAT_RANGE`, `CPUSTAT_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600) or top plot (0 usage, 1 temperature, 2 frequency) |
-| `CPUSTAT_SHOT=/path/prefix` | Save screenshots (`-window.png`, `-full.png`) after 20 s and quit (used for testing; runs next to a normal instance) |
-| `CPUSTAT_SHOT_SECS`, `CPUSTAT_SHOT_SIZE` | With `CPUSTAT_SHOT`: seconds to wait before the capture (default 20) and window size, for example `1900x1310` |
+| `SYSTEMSTATUS_FPS` | Animation frame rate of the scrolling plots (default 30; lower it to save CPU) |
+| `SYSTEMSTATUS_DELAY_MS` | Display buffer in milliseconds (default 500): the plots run this far behind real time so late samples never leave a gap |
+| `SYSTEMSTATUS_THEME` | `light` or `dark`: override the desktop theme |
+| `SYSTEMSTATUS_RANGE`, `SYSTEMSTATUS_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600) or top plot (0 usage, 1 temperature, 2 frequency) |
+| `SYSTEMSTATUS_SHOT=/path/prefix` | Save screenshots (`-window.png`, `-full.png`) after 20 s and quit (used for testing; runs next to a normal instance) |
+| `SYSTEMSTATUS_SHOT_SECS`, `SYSTEMSTATUS_SHOT_SIZE` | With `SYSTEMSTATUS_SHOT`: seconds to wait before the capture (default 20) and window size, for example `1900x1310` |

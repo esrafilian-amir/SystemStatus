@@ -102,6 +102,53 @@ static QPixmap drawIcon(int s) {
     return pm;
 }
 
+// Small line icons for the Usage / Temperature / Frequency buttons, drawn in code (no image files), two colours:
+// normal text colour when unchecked, the highlight colour when the button is selected.
+static QPixmap metricGlyph(int kind, const QColor &c) {
+    const qreal dpr = 3.0;
+    QPixmap pm(int(24 * dpr * 0.75), int(24 * dpr * 0.75));   // 18 x 18 logical px
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.scale(0.75, 0.75);                                       // drawn on a 24 x 24 grid
+    QPen pen(c, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    if (kind == 0) {                                           // usage: bar chart
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawRoundedRect(QRectF(3.5, 13, 4.5, 8), 1.4, 1.4);
+        p.drawRoundedRect(QRectF(9.75, 7, 4.5, 14), 1.4, 1.4);
+        p.drawRoundedRect(QRectF(16, 3, 4.5, 18), 1.4, 1.4);
+    } else if (kind == 1) {                                    // temperature: thermometer
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(9.5, 2.5, 5, 13), 2.5, 2.5);
+        p.drawLine(QPointF(12, 9), QPointF(12, 15));
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawEllipse(QPointF(12, 17.7), 4.4, 4.4);
+        p.setPen(pen);
+        p.drawLine(QPointF(17.5, 5), QPointF(20, 5));          // scale ticks
+        p.drawLine(QPointF(17.5, 9), QPointF(20, 9));
+    } else {                                                   // frequency: sine wave
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        QPainterPath path;
+        path.moveTo(2.5, 12);
+        path.cubicTo(5.2, 2.5, 9.2, 2.5, 12, 12);
+        path.cubicTo(14.8, 21.5, 18.8, 21.5, 21.5, 12);
+        p.drawPath(path);
+    }
+    return pm;
+}
+static QIcon metricIcon(int kind) {
+    const bool d = Col::g_dark;
+    QIcon ic;
+    ic.addPixmap(metricGlyph(kind, d ? QColor("#c8c8d0") : QColor("#3d3846")), QIcon::Normal, QIcon::Off);
+    ic.addPixmap(metricGlyph(kind, d ? QColor("#ffffff") : QColor("#10243a")), QIcon::Normal, QIcon::On);
+    return ic;
+}
+
 static QIcon makeIcon() {
     QIcon ic;
     for (int s : {16, 22, 32, 48, 64, 128, 256}) ic.addPixmap(drawIcon(s));
@@ -307,6 +354,8 @@ public:
     void prepareShot() { forceVis_ = true; scroll_->widget()->resize(1160, scroll_->widget()->sizeHint().height()); refresh(); }
     QPixmap shot() { forceVis_ = true; refresh(); QWidget *c = scroll_->widget(); c->resize(1160, c->sizeHint().height()); return c->grab(); }
 
+    void refreshMetricIcons() { for (int i = 0; i < metricBtns_.size(); i++) metricBtns_[i]->setIcon(metricIcon(i)); }   // after a theme change
+
     void tickTray(int tick) {
         if (tray_ && !shouldDraw() && tick % 10 == 0)
             tray_->setToolTip(QString("CPU %1°C avg · %2% · turbo %3")
@@ -425,6 +474,7 @@ private:
     QScrollArea *scroll_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
     int range_ = 60;
+    QList<QPushButton *> metricBtns_;
     int cpuMetric_ = getenv("CPUSTAT_METRIC") ? atoi(getenv("CPUSTAT_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;
@@ -454,6 +504,9 @@ private:
                 b->setObjectName("range");
                 b->setCheckable(true);
                 b->setCursor(Qt::PointingHandCursor);
+                b->setIcon(metricIcon(i));
+                b->setIconSize(QSize(18, 18));
+                metricBtns_.push_back(b);
                 if (i == 0) b->setChecked(true);
                 grp->addButton(b, i);
                 row->addWidget(b);
@@ -717,7 +770,7 @@ int main(int argc, char **argv) {
     QObject::connect(&themeWatch, &QFileSystemWatcher::directoryChanged, &themeDebounce, qOverload<>(&QTimer::start));
     QObject::connect(&themeDebounce, &QTimer::timeout, [&] {
         bool d = detectDark(sysPalette);
-        if (d != Col::g_dark) applyTheme(app, d);
+        if (d != Col::g_dark) { applyTheme(app, d); win.refreshMetricIcons(); }
     });
     if (!minimized) win.show();
     else if (!QSystemTrayIcon::isSystemTrayAvailable()) win.show();

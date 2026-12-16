@@ -279,7 +279,7 @@ public:
         if (vis(legend_)) {
             std::vector<float> u, t, f;
             for (const ThreadState &th : s_.threads) { u.push_back(float(th.usage)); t.push_back(float(th.tempC)); f.push_back(float(th.freqMHz)); }
-            legend_->setData(std::move(u), std::move(t), std::move(f), warm, hot, crit);
+            legend_->setData(std::move(u), std::move(t), std::move(f), warm, hot, crit, s_.baseFreqMHz);
         }
 
         // ---- temperature + frequency

@@ -282,7 +282,8 @@ private:
 class CpuLegend : public QWidget {
 public:
     explicit CpuLegend(QWidget *parent = nullptr) : QWidget(parent) {}
-    void setData(std::vector<float> use, std::vector<float> temp, std::vector<float> freq, double warm, double hot, double crit) {
+    void setData(std::vector<float> use, std::vector<float> temp, std::vector<float> freq, double warm, double hot, double crit, double base = 0) {
+        base_ = base;
         bool sizeChanged = use.size() != use_.size();
         use_ = std::move(use); temp_ = std::move(temp); freq_ = std::move(freq);
         warm_ = warm; hot_ = hot; crit_ = crit;
@@ -312,7 +313,7 @@ protected:
             p.drawText(QRect(cx + 100, y, 56, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(use_[i], 'f', 1) + "%");
             p.setPen(Col::heat(temp_[i], warm_, hot_, crit_));
             p.drawText(QRect(cx + 160, y, 38, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(temp_[i]) ? QString("–") : QString::number(temp_[i], 'f', 0) + "°");
-            p.setPen(Col::dim());
+            p.setPen((base_ > 0 && freq_[i] > base_ + 50) ? Col::blue() : Col::dim());   // blue = running in turbo
             p.drawText(QRect(cx + 204, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i] / 1000.0, 'f', 2) + " GHz");
         }
     }
@@ -320,7 +321,7 @@ protected:
 private:
     static constexpr int kRow = 22;
     std::vector<float> use_, temp_, freq_;
-    double warm_ = 66, hot_ = 80, crit_ = 89;
+    double warm_ = 66, hot_ = 80, crit_ = 89, base_ = 0;
     static int colsFor(int w) { return std::max(1, w / 290); }
     int rowsFor(int w) const { return std::max(1, (int(use_.size()) + colsFor(w) - 1) / colsFor(w)); }
 };

@@ -123,7 +123,7 @@ public:
     std::vector<Sensor> sensors;
     std::vector<DiskState> disks;
     std::string cpuModel;
-    double tmaxC = 94, maxFreqMHz = 0;
+    double tmaxC = 94, maxFreqMHz = 0, baseFreqMHz = 0;
     int sockets = 1;
     double avgTemp = NAN, maxTemp = NAN, avgFreq = NAN, usage = 0;
     double sockTemp[4] = {NAN, NAN, NAN, NAN};
@@ -275,6 +275,8 @@ private:
         if (!threads.empty()) {
             long long mf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/cpuinfo_max_freq").c_str());
             maxFreqMHz = mf > 0 ? mf / 1000.0 : 0;
+            long long bf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/base_frequency").c_str());
+            baseFreqMHz = bf > 0 ? bf / 1000.0 : 0;   // anything above this is turbo
         }
     }
 

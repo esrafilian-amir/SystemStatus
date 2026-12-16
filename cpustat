@@ -8,6 +8,7 @@ rows=$(( (total + 2) / 3 ))
 W=99
 RST=$'\e[0m'; DIM=$'\e[38;5;240m'; BOLD=$'\e[1m'; CY=$'\e[38;5;81m'; FG=$'\e[38;5;252m'
 read -r maxf < $sys/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null; maxf=${maxf:-3900000}
+read -r basef < $sys/cpu0/cpufreq/base_frequency 2>/dev/null; basef=${basef:-0}
 rule() { printf "${DIM}"; printf "%${W}s" "" | sed "s/ /$1/g"; printf "${RST}\n"; }
 
 # Thresholds derive from this CPU's own limit (coretemp "high"/temp_max), as % of it
@@ -156,8 +157,9 @@ while true; do
             printf -v b1 "%${fill}s" ""; printf -v b2 "%$((6-fill))s" ""
             bar="${CY}${b1// /█}${DIM}${b2// /░}${RST}"
             printf -v fs "%d.%02d GHz" $((f/1000000)) $(((f%1000000)/10000))
-        else fs="  N/A   "; bar="${DIM}░░░░░░${RST}"; fi
-        printf -v CELL[$id] "${DIM}%3s${RST}  ${tc}%-7s${RST}  ${FG}%s${RST}  %s" "$id" "$ts" "$fs" "$bar"
+            fc=$FG; (( basef > 0 && f > basef + 50000 )) && fc=$'\e[38;5;75m'   # blue = turbo
+        else fs="  N/A   "; fc=$FG; bar="${DIM}░░░░░░${RST}"; fi
+        printf -v CELL[$id] "${DIM}%3s${RST}  ${tc}%-7s${RST}  ${fc}%s${RST}  %s" "$id" "$ts" "$fs" "$bar"
     done
     avgt="--"; [ $nt -gt 0 ] && printf -v avgt "%d.%d°C" $((sumt/nt/1000)) $(((sumt/nt%1000)/100))
     printf -v maxts "%d.%d°C" $((maxt/1000)) $(((maxt%1000)/100))

@@ -104,7 +104,7 @@ public:
         if (dirty_ || shift_P_ <= 0) return;
         const int off = scrollOffset();
         // repaint only when the plot has moved a visible amount: >= 1 px for slow plots, but at most ~15 repaints/s for fast ones
-        static const int fps = [] { const char *e = getenv("CPUSTAT_FPS"); int v = e ? atoi(e) : 15; return v >= 2 && v <= 60 ? v : 15; }();
+        static const int fps = [] { const char *e = getenv("CPUSTAT_FPS"); int v = e ? atoi(e) : 30; return v >= 2 && v <= 60 ? v : 30; }();
         const int minStep = std::max(1, shift_P_ / fps);
         if (std::abs(off - lastOff_) >= minStep) update(plot_);
     }
@@ -276,7 +276,7 @@ bool rerendered = false;
                 const long long gid = floorDiv(absBase + i, g);
                 if (k && gid != curG) addPt();
                 curG = gid;
-                sumV += d[i]; sumX += (i + 0.5) * spacing; k++;
+                sumV += d[i]; sumX += (i + 1.0) * spacing; k++;   // the newest sample sits at the very end of the content: the line always reaches the right edge
             }
             addPt();
             flush();

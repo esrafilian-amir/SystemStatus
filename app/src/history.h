@@ -9,30 +9,22 @@
 #include <string>
 #include <vector>
 
-// Builds one plotted series from the raw 1 s samples:
-//   raw samples -> optional causal smoothing -> mean per clock-aligned bucket (long ranges only).
-// Smoothing is an exponential filter (the steady-state Kalman filter of a constant-level model) with the given gain,
-// gain >= 1 means "off". It starts `warm` samples before the first plotted one, so a plotted value depends only on
-// the past samples (never on where the window starts) and stays the same while the plot scrolls.
-// Buckets are aligned to the wall clock, for the same reason.
+// Builds one plotted series from the raw 1 s samples: the raw values, averaged per clock-aligned bucket for long ranges
+// (aligned to the wall clock so that what is already drawn does not change while the plot scrolls). No smoothing.
 template <class Get>
-inline void buildSeries(time_t now, int rangeSec, int bucket, float gain, Get get, std::vector<float> &out) {
+inline void buildSeries(time_t now, int rangeSec, int bucket, Get get, std::vector<float> &out) {
     bucket = std::max(1, bucket);
     const int nb = std::max(1, rangeSec / bucket);
     const int64_t last = int64_t(now) / bucket;
     const int64_t first = (last - nb + 1) * bucket;
-    const int warm = gain < 1.0f ? 40 : 0;
     std::vector<double> sum(nb, 0.0);
     std::vector<int> cnt(nb, 0);
-    double y = NAN;
-    for (int64_t s = first - warm; s <= int64_t(now); s++) {
+    for (int64_t s = first; s <= int64_t(now); s++) {
         const float x = get(s);
-        if (std::isnan(x)) { y = NAN; continue; }
-        y = (gain < 1.0f && !std::isnan(y)) ? y + double(gain) * (double(x) - y) : double(x);
-        if (s < first) continue;
+        if (std::isnan(x)) continue;
         const int b = int((s - first) / bucket);
         if (b >= nb) break;
-        sum[b] += y; cnt[b]++;
+        sum[b] += x; cnt[b]++;
     }
     out.assign(nb, NAN);
     for (int b = 0; b < nb; b++) if (cnt[b]) out[b] = float(sum[b] / cnt[b]);
@@ -91,9 +83,9 @@ public:
     static int bucketFor(int rangeSec) { return rangeSec >= 3600 ? 10 : rangeSec >= 1800 ? 5 : 1; }
 
     // Fills out with the plotted values for the last rangeSec seconds, NaN where nothing was recorded.
-    void fetch(int tier, int m, time_t now, int rangeSec, std::vector<float> &out, float gain = 1.0f) const {
+    void fetch(int tier, int m, time_t now, int rangeSec, std::vector<float> &out) const {
         const Tier &t = tiers_[tier];
-        buildSeries(now, rangeSec, bucketFor(rangeSec), gain, [&](int64_t b) -> float {
+        buildSeries(now, rangeSec, bucketFor(rangeSec), [&](int64_t b) -> float {
             if (b < 0) return NAN;
             const int slot = int(b % t.n);
             return t.stamp[slot] == uint32_t(b + 1) ? t.val[size_t(m) * t.n + slot] : float(NAN);
@@ -178,8 +170,8 @@ public:
         }
     }
     // usage in %, temperature in deg C, frequency in MHz
-    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out, Metric m = Usage, float gain = 1.0f) const {
-        buildSeries(now, rangeSec, History::bucketFor(rangeSec), gain, [&](int64_t b) -> float {
+    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out, Metric m = Usage) const {
+        buildSeries(now, rangeSec, History::bucketFor(rangeSec), [&](int64_t b) -> float {
             const int slot = int(b % kN);
             if (b < 0 || stamp_[slot] != uint32_t(b + 1)) return NAN;
             const size_t i = size_t(thread) * kN + slot;

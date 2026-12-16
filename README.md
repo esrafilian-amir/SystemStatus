@@ -1,5 +1,7 @@
 # System Status (cpustat)
 
+**Version 1.0** (see `VERSION`; `cpustat --version` and `cpustat-app --version` print it)
+
 Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
 (read/write MB/s, active time, capacity, temperature), with smooth, scrolling graphs of the last 30 s – 1 hour.
 

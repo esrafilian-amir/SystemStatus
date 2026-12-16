@@ -26,7 +26,7 @@ jobs:
       - name: Package
         run: |
           mkdir -p dist/cpustat
-          cp app/build/cpustat-app cpustat cpustat.svg install.sh uninstall.sh README.md \
+          cp app/build/cpustat-app VERSION cpustat cpustat.svg install.sh uninstall.sh README.md \
              cpustat-app.desktop.in cpustat-terminal.desktop.in dist/cpustat/
           cp -r icons dist/cpustat/
           tar -czf cpustat-linux-x86_64.tar.gz -C dist cpustat
@@ -37,6 +37,6 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest cpustat-linux-x86_64.tar.gz \
-            --title "Build $(date -u +%Y-%m)" \
+            --title "System Status v$(cat VERSION) (build $(date -u +%Y-%m))" \
             --notes "Automatic monthly build of cpustat-app (Qt 6, Ubuntu 24.04). Needs: sudo apt install libqt6widgets6" \
             --latest

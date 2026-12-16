@@ -18,7 +18,8 @@ for a in "$@"; do
 done
 mkdir -p "$BIN_DIR" "$ICON_DIR" "$APP_DIR"
 
-install -m 755 cpustat "$BIN_DIR/cpustat"
+VER=$(head -n1 VERSION 2>/dev/null || echo dev)
+sed "s/^VERSION=.*/VERSION=$VER/" cpustat > "$BIN_DIR/cpustat" && chmod 755 "$BIN_DIR/cpustat"
 install -m 644 cpustat.svg "$ICON_DIR/cpustat.svg"
 for n in 16 24 32 48 64 128 256 512; do   # PNG sizes: panels and window lists look these up first
   d="$HOME/.local/share/icons/hicolor/${n}x${n}/apps"; mkdir -p "$d"
@@ -110,7 +111,7 @@ command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$HOM
 command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" 2>/dev/null || true
 
 echo
-echo "Installed."
+echo "Installed System Status v$VER."
 echo "  Terminal:  cpustat"
 [ "$HAVE_APP" = 1 ] && echo "  App:       cpustat-app   (or 'System Status' in your application menu; pin it to the taskbar)"
 case ":$PATH:" in

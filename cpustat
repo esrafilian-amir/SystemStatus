@@ -1,6 +1,8 @@
 #!/bin/bash
 # cpustat - modern live CPU dashboard (temp + freq per logical CPU). Ctrl+C to exit.
 
+VERSION=1.0   # kept in step with the VERSION file by install.sh
+case "$1" in --version|-V) echo "cpustat $VERSION"; exit 0;; esac
 interval="${1:-1}"
 sys=/sys/devices/system/cpu
 total=$(ls -d $sys/cpu[0-9]* | wc -l)

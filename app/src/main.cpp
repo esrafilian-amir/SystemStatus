@@ -242,7 +242,7 @@ public:
     bool quitting = false;
 
     MainWindow(Sampler &s, History &h, UsageRing &ring) : s_(s), h_(h), ring_(ring) {
-        setWindowTitle("System Status");
+        setWindowTitle("System Status " APP_VERSION);
         setWindowIcon(makeIcon());
         resize(1200, 900);
 
@@ -319,7 +319,7 @@ public:
             m->addSeparator();
             m->addAction("Quit", this, [this] { quitting = true; close(); QApplication::quit(); });
             tray_->setContextMenu(m);
-            tray_->setToolTip("System Status");
+            tray_->setToolTip("System Status " APP_VERSION);
             connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
                 if (r == QSystemTrayIcon::Trigger) { isVisible() && !isMinimized() ? hide() : bringUp(); }
             });
@@ -667,6 +667,8 @@ static void applyTheme(QApplication &app, bool dark) {
 }
 
 int main(int argc, char **argv) {
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-V")) { puts("System Status (cpustat-app) " APP_VERSION); return 0; }   // before any GUI start-up
     QApplication app(argc, argv);
     const QPalette sysPalette = app.palette();
     app.setApplicationName("cpustat");
@@ -685,7 +687,7 @@ int main(int argc, char **argv) {
             for (int s : {16, 24, 32, 48, 64, 128, 256, 512}) drawIcon(s).save(QString("%1/cpustat-%2.png").arg(argv[i + 1]).arg(s));
             return 0;
         }
-        else if (!strcmp(argv[i], "--help")) { puts("cpustat-app [--minimized] [--export-icons DIR]"); return 0; }
+        else if (!strcmp(argv[i], "--help")) { puts("cpustat-app [--minimized] [--export-icons DIR] [--version]"); return 0; }
     }
 
     // single instance: if already running, ask it to show its window

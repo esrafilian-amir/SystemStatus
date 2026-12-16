@@ -185,6 +185,12 @@ public:
         head->addWidget(title);
         head->addSpacing(12);
         head->addWidget(model);
+        head->addSpacing(14);
+        turboBtn_ = new QPushButton;
+        turboBtn_->setObjectName("turbo");
+        turboBtn_->setCursor(Qt::PointingHandCursor);
+        connect(turboBtn_, &QPushButton::clicked, this, [this] { toggleTurbo(); });
+        head->addWidget(turboBtn_);
         head->addStretch();
         auto *grp = new QButtonGroup(this);
         const char *labels[] = {"30 sec", "1 min", "2 min", "5 min"};
@@ -255,6 +261,8 @@ public:
         const int step = h_.stepOf(tier);
         auto fetch = [&](int m) { std::vector<float> v; h_.fetch(tier, m, now, range_, v); return v; };
 
+        updateTurboButton();
+
         // ---- CPU
         if (vis(cCpu_)) {
             std::vector<ChartWidget::Series> ts;
@@ -299,7 +307,6 @@ public:
                                       colored(s_.maxTemp, std::isnan(s_.maxTemp) ? "–" : QString("%1 °C").arg(s_.maxTemp, 0, 'f', 1))));
             pcFreq_->setText(QString("Average %1 · CPU usage %2 %")
                                  .arg(std::isnan(s_.avgFreq) ? QString("–") : QString("%1 GHz").arg(s_.avgFreq / 1000.0, 0, 'f', 2)).arg(s_.usage, 0, 'f', 0));
-            updateTurboButton();
         }
 
         // ---- memory + network
@@ -365,22 +372,8 @@ private:
         cFreq_->setMinTop(1.0);
         cFreq_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); });
         pcFreq_ = new PlotCell("Frequency", cFreq_);
-        auto *tc = new QWidget;
-        auto *tv = new QVBoxLayout(tc);
-        tv->setContentsMargins(0, 0, 0, 0);
-        auto *tl = new QLabel("Intel Turbo Boost");
-        tl->setStyleSheet("font-weight:600;color:#c8c8d0;");
-        turboBtn_ = new QPushButton;
-        turboBtn_->setObjectName("turbo");
-        turboBtn_->setCursor(Qt::PointingHandCursor);
-        turboBtn_->setMinimumHeight(64);
-        connect(turboBtn_, &QPushButton::clicked, this, [this] { toggleTurbo(); });
-        tv->addWidget(tl);
-        tv->addWidget(turboBtn_);
-        tv->addStretch();
         g->addCell(pcTemp_);
         g->addCell(pcFreq_);
-        g->addCell(tc);
         return new Section("Temperature and Frequency", g);
     }
 
@@ -415,7 +408,9 @@ private:
         bool off = s_.turboOff();
         if (turboState_ == int(off)) return;
         turboState_ = int(off);
-        turboBtn_->setText(off ? "OFF (permanent)\nclick to re-enable" : "ON\nclick to disable permanently");
+        turboBtn_->setText(off ? "○  CPU Turbo Boost: OFF" : "●  CPU Turbo Boost: ON");
+        turboBtn_->setToolTip(off ? "Turbo Boost is disabled permanently (also after reboot). Click to re-enable."
+                                  : "Turbo Boost is enabled. Click to disable it permanently (also after reboot).");
         turboBtn_->setProperty("off", off);
         turboBtn_->style()->unpolish(turboBtn_);
         turboBtn_->style()->polish(turboBtn_);
@@ -466,9 +461,10 @@ int main(int argc, char **argv) {
         QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:#eeeef0; }
         QPushButton#range { background:#36363a; border:1px solid #46464b; padding:5px 12px; border-radius:6px; color:#c8c8d0; }
         QPushButton#range:checked { background:#2f4a63; border-color:#5ec8ff; color:#ffffff; }
-        QPushButton#turbo { background:#36363a; border:1px solid #46464b; border-radius:8px; padding:8px 14px; color:#33d17a; font-weight:600; }
-        QPushButton#turbo[off="true"] { color:#ff8700; }
-        QPushButton#turbo:hover { border-color:#5ec8ff; }
+        QPushButton#turbo { background:#1f3b2c; border:1px solid #33d17a; border-radius:14px; padding:4px 14px; color:#5ff0a0; font-weight:600; }
+        QPushButton#turbo[off="true"] { background:#43301a; border-color:#ff8700; color:#ffa640; }
+        QPushButton#turbo:hover { background:#285038; }
+        QPushButton#turbo[off="true"]:hover { background:#573d20; }
         QScrollArea { background:transparent; border:0; }
         QScrollBar:vertical { background:#2b2b2e; width:10px; }
         QScrollBar::handle:vertical { background:#4a4a4f; border-radius:5px; min-height:24px; }
@@ -529,7 +525,7 @@ int main(int argc, char **argv) {
     if (const char *shot = getenv("CPUSTAT_SHOT")) {
         QString pre = shot;
         QTimer::singleShot(15000, [&win] { win.prepareShot(); });
-        QTimer::singleShot(20000, [&win, pre] { win.shot().save(pre + "-full.png"); QApplication::quit(); });
+        QTimer::singleShot(20000, [&win, pre] { win.grab().save(pre + "-window.png"); win.shot().save(pre + "-full.png"); QApplication::quit(); });
     }
     if (!minimized) win.show();
     else if (!QSystemTrayIcon::isSystemTrayAvailable()) win.show();

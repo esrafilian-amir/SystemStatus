@@ -129,13 +129,13 @@ public:
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(4);
-        head_ = QString("<b>%1</b> <span style='color:#9a9aa2'>%2 · %3</span>")
-                    .arg(QString::fromStdString(d.name), QString::fromStdString(d.type), humanSize10(d.sizeBytes));
-        sub_ = QString("<span style='color:#9a9aa2;font-size:11px'>%1</span>").arg(QString::fromStdString(d.model).toHtmlEscaped());
+        name_ = QString::fromStdString(d.name);
+        size_ = humanSize10(d.sizeBytes);
         title_ = new QLabel;
         title_->setTextFormat(Qt::RichText);
         title_->setMinimumWidth(0);
         title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        title_->setToolTip(QString("%1\n%2 · %3").arg(QString::fromStdString(d.model), QString::fromStdString(d.type), size_));
         v->addWidget(title_);
         auto *c = new ChartWidget("MB/s");
         c->setMinTop(0.25);
@@ -146,25 +146,19 @@ public:
     int idx() const { return idx_; }
     ChartWidget *chart() { return cell_->chart(); }
 
+    // "nvme0n1 2.0 TB (20.0 GB used) 33 °C"   or   "sdb 12.0 TB (not mounted)"
     void updateText(const DiskState &d) {
-        QString temp = std::isnan(d.tempC) ? QString() : QString(" &nbsp;<span style='color:#eeeef0'>%1 °C</span>").arg(d.tempC, 0, 'f', 0);
-        title_->setText(head_ + temp + "<br>" + sub_);
-        QString cap;
-        if (d.totalBytes)
-            cap = QString("Capacity %1 · Used %2 (%3 %)").arg(humanBytes(d.totalBytes), humanBytes(d.usedBytes)).arg(d.usedFrac() * 100, 0, 'f', 0);
-        else
-            cap = "Capacity: not mounted";
+        QString state = d.totalBytes ? QString("(%1 used)").arg(humanSize10(d.usedBytes)) : QString("(not mounted)");
+        QString temp = std::isnan(d.tempC) ? QString() : QString(" &nbsp;%1 °C").arg(d.tempC, 0, 'f', 0);
+        title_->setText(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 %3</span>%4").arg(name_, size_, state, temp));
         cell_->setText(QString("<span style='color:#3584e4'>▼ Read</span> %1 &nbsp; <span style='color:#ff7800'>▲ Write</span> %2<br>"
-                               "<span style='color:#33d17a'>● Active time</span> %3 % &nbsp;·&nbsp; Response %4 ms<br>"
-                               "%5<br>"
-                               "<span style='color:#9a9aa2'>Total %6 read · %7 written</span>")
-                           .arg(humanRate(d.readMBs), humanRate(d.writeMBs)).arg(d.busy, 0, 'f', 0).arg(d.respMs, 0, 'f', 1).arg(cap)
-                           .arg(humanBytes(d.totalRead), humanBytes(d.totalWritten)));
+                               "<span style='color:#33d17a'>● Active time</span> %3 % &nbsp;·&nbsp; Response %4 ms")
+                           .arg(humanRate(d.readMBs), humanRate(d.writeMBs)).arg(d.busy, 0, 'f', 0).arg(d.respMs, 0, 'f', 1));
     }
 
 private:
     int idx_;
-    QString head_, sub_;
+    QString name_, size_;
     QLabel *title_;
     PlotCell *cell_;
 };

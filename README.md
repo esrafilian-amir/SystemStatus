@@ -1,5 +1,7 @@
 # System Status (cpustat)
 
+![System Status: live CPU, memory, network and disk graphs (dark theme, 96-thread machine)](docs/screenshot.png)
+
 **Version 1.0** (see `VERSION`; `cpustat --version` and `cpustat-app --version` print it)
 
 Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
@@ -82,4 +84,5 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 | `CPUSTAT_DELAY_MS` | Display buffer in milliseconds (default 500): the plots run this far behind real time so late samples never leave a gap |
 | `CPUSTAT_THEME` | `light` or `dark`: override the desktop theme |
 | `CPUSTAT_RANGE`, `CPUSTAT_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600) or top plot (0 usage, 1 temperature, 2 frequency) |
-| `CPUSTAT_SHOT=/path/prefix` | Save screenshots after 20 s and quit (used for testing; runs next to a normal instance) |
+| `CPUSTAT_SHOT=/path/prefix` | Save screenshots (`-window.png`, `-full.png`) after 20 s and quit (used for testing; runs next to a normal instance) |
+| `CPUSTAT_SHOT_SECS`, `CPUSTAT_SHOT_SIZE` | With `CPUSTAT_SHOT`: seconds to wait before the capture (default 20) and window size, for example `1900x1310` |

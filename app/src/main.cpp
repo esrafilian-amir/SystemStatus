@@ -740,8 +740,11 @@ int main(int argc, char **argv) {
     // test hook: CPUSTAT_SHOT=/path/prefix saves screenshots of both tabs after a few seconds, then quits
     if (const char *shot = getenv("CPUSTAT_SHOT")) {
         QString pre = shot;
-        QTimer::singleShot(15000, [&win] { win.prepareShot(); });
-        QTimer::singleShot(20000, [&win, pre] { win.grab().save(pre + "-window.png"); win.shot().save(pre + "-full.png"); QApplication::quit(); });
+        const int secs = std::max(6, qEnvironmentVariableIntValue("CPUSTAT_SHOT_SECS") ?: 20);   // when to capture (default 20 s)
+        int sw = 0, sh = 0;                                                                        // CPUSTAT_SHOT_SIZE=WxH: window size for the screenshot
+        if (const char *sz = getenv("CPUSTAT_SHOT_SIZE"); sz && sscanf(sz, "%dx%d", &sw, &sh) == 2 && sw > 300 && sh > 300) win.resize(sw, sh);
+        QTimer::singleShot((secs - 5) * 1000, [&win] { win.prepareShot(); });
+        QTimer::singleShot(secs * 1000, [&win, pre] { win.grab().save(pre + "-window.png"); win.shot().save(pre + "-full.png"); QApplication::quit(); });
     }
     // follow theme changes made while the app is running (dconf holds the desktop settings)
     QFileSystemWatcher themeWatch;

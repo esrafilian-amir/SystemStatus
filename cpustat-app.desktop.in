@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=CPU Stat
+Name=System Status
 Comment=Live CPU, memory, network and disk monitor
 Exec=@APP@
 Icon=cpustat

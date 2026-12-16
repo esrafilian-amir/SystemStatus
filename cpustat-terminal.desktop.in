@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=CPU Stat
+Name=System Status
 Comment=Live CPU temperature and frequency dashboard
 Exec=@TERMINAL@ @BIN@
 Icon=cpustat

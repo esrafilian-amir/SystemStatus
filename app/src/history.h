@@ -130,31 +130,43 @@ private:
 class UsageRing {
 public:
     static constexpr int kN = 330;
+    enum Metric { Usage = 0, Temp = 1, Freq = 2 };
     void init(int threads) {
         t_ = threads;
         stamp_.assign(kN, 0);
-        val_.assign(size_t(t_) * kN, 0);
+        use_.assign(size_t(t_) * kN, 0);
+        temp_.assign(size_t(t_) * kN, 255);
+        freq_.assign(size_t(t_) * kN, 0);
     }
     template <class T>
     void add(time_t now, const std::vector<T> &threads) {
         int slot = int(now % kN);
         stamp_[slot] = uint32_t(now / 1 + 1);
         for (int i = 0; i < t_ && i < int(threads.size()); i++) {
-            double u = threads[i].usage;
-            val_[size_t(i) * kN + slot] = uint8_t(std::min(255.0, std::max(0.0, u * 2.55 + 0.5)));
+            size_t k = size_t(i) * kN + slot;
+            use_[k] = uint8_t(std::min(255.0, std::max(0.0, threads[i].usage * 2.55 + 0.5)));
+            double t = threads[i].tempC, f = threads[i].freqMHz;
+            temp_[k] = std::isnan(t) ? 255 : uint8_t(std::min(254.0, std::max(0.0, t + 0.5)));
+            freq_[k] = std::isnan(f) ? 0 : uint16_t(std::min(65535.0, std::max(1.0, f + 0.5)));
         }
     }
-    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out) const {
+    // usage in %, temperature in deg C, frequency in MHz
+    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out, Metric m = Usage) const {
         int nb = std::min(rangeSec, kN);
         out.assign(nb, NAN);
         for (int k = 0; k < nb; k++) {
             int64_t b = int64_t(now) - nb + 1 + k;
             int slot = int(b % kN);
-            if (b >= 0 && stamp_[slot] == uint32_t(b + 1)) out[k] = float(val_[size_t(thread) * kN + slot]) / 2.55f;
+            if (b < 0 || stamp_[slot] != uint32_t(b + 1)) continue;
+            size_t i = size_t(thread) * kN + slot;
+            if (m == Usage) out[k] = float(use_[i]) / 2.55f;
+            else if (m == Temp) { if (temp_[i] != 255) out[k] = float(temp_[i]); }
+            else if (freq_[i]) out[k] = float(freq_[i]);
         }
     }
 private:
     int t_ = 0;
     std::vector<uint32_t> stamp_;
-    std::vector<uint8_t> val_;
+    std::vector<uint8_t> use_, temp_;
+    std::vector<uint16_t> freq_;
 };

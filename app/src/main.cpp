@@ -2,6 +2,7 @@
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QDir>
+#include <QFileSystemWatcher>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -31,33 +32,50 @@
 static int g_sigPipe[2] = {-1, -1};
 static void onSigUsr1(int) { char c = 1; if (write(g_sigPipe[1], &c, 1) < 0) {} }
 
+// App icon: blue-to-teal rounded tile with one bold white line chart, a soft filled area and an end dot (stays readable at 16 px).
+static QPixmap drawIcon(int s) {
+    QPixmap pm(s, s);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const double u = s / 128.0;
+    QPainterPath tile;
+    tile.addRoundedRect(QRectF(3 * u, 3 * u, s - 6 * u, s - 6 * u), 28 * u, 28 * u);
+    QLinearGradient bg(0, 0, s, s);
+    bg.setColorAt(0, QColor(0x3b, 0x82, 0xf6));
+    bg.setColorAt(1, QColor(0x0d, 0x9f, 0x9b));
+    p.fillPath(tile, bg);
+    p.setClipPath(tile);
+    QLinearGradient sheen(0, 0, 0, s * 0.55);   // soft light at the top
+    sheen.setColorAt(0, QColor(255, 255, 255, 60));
+    sheen.setColorAt(1, QColor(255, 255, 255, 0));
+    p.fillRect(QRectF(0, 0, s, s * 0.55), sheen);
+    const std::vector<QPointF> pts = {{14, 92}, {36, 70}, {56, 82}, {80, 44}, {98, 56}, {114, 32}};
+    QPainterPath line;
+    line.moveTo(pts[0] * u);
+    for (size_t i = 0; i + 1 < pts.size(); i++) {
+        const QPointF p0 = pts[i ? i - 1 : 0] * u, p1 = pts[i] * u, p2 = pts[i + 1] * u, p3 = pts[std::min(i + 2, pts.size() - 1)] * u;
+        line.cubicTo(p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2);
+    }
+    QPainterPath area = line;                  // fill under the line down to the tile edge
+    area.lineTo(pts.back().x() * u, s);
+    area.lineTo(pts.front().x() * u, s);
+    area.closeSubpath();
+    p.fillPath(area, QColor(255, 255, 255, 56));
+    p.setPen(QPen(QColor(255, 255, 255), std::max(1.5, 9 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(line);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 255, 255));
+    p.drawEllipse(pts.back() * u, 10 * u, 10 * u);
+    p.setBrush(QColor(0xff, 0x78, 0x00));
+    p.drawEllipse(pts.back() * u, 5 * u, 5 * u);
+    return pm;
+}
+
 static QIcon makeIcon() {
     QIcon ic;
-    for (int s : {16, 22, 32, 48, 64, 128}) {
-        QPixmap pm(s, s);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        double u = s / 128.0;
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(0x1e, 0x1f, 0x24));
-        p.drawRoundedRect(QRectF(0, 0, s, s), 24 * u, 24 * u);
-        p.setBrush(QColor(0x2c, 0x2f, 0x38));
-        p.setPen(QPen(QColor(0x5e, 0xc8, 0xff), std::max(1.0, 4 * u)));
-        p.drawRoundedRect(QRectF(34 * u, 34 * u, 60 * u, 60 * u), 8 * u, 8 * u);
-        p.setPen(QPen(QColor(0x5e, 0xc8, 0xff), std::max(1.0, 5 * u), Qt::SolidLine, Qt::RoundCap));
-        for (double o : {48.0, 64.0, 80.0}) {
-            p.drawLine(QPointF(o * u, 34 * u), QPointF(o * u, 20 * u));
-            p.drawLine(QPointF(o * u, 94 * u), QPointF(o * u, 108 * u));
-            p.drawLine(QPointF(34 * u, o * u), QPointF(20 * u, o * u));
-            p.drawLine(QPointF(94 * u, o * u), QPointF(108 * u, o * u));
-        }
-        p.setPen(QPen(QColor(0xff, 0x5a, 0x4d), std::max(1.0, 5 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        QPolygonF pl;
-        pl << QPointF(42 * u, 78 * u) << QPointF(54 * u, 66 * u) << QPointF(64 * u, 74 * u) << QPointF(76 * u, 52 * u) << QPointF(86 * u, 60 * u);
-        p.drawPolyline(pl);
-        ic.addPixmap(pm);
-    }
+    for (int s : {16, 22, 32, 48, 64, 128, 256}) ic.addPixmap(drawIcon(s));
     return ic;
 }
 
@@ -150,7 +168,7 @@ public:
     void updateText(const DiskState &d) {
         QString state = d.totalBytes ? QString("(%1 used)").arg(humanSize10(d.usedBytes)) : QString("(not mounted)");
         QString temp = std::isnan(d.tempC) ? QString() : QString(" &nbsp;%1 °C").arg(d.tempC, 0, 'f', 0);
-        title_->setText(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 %3</span>%4").arg(name_, size_, state, temp));
+        title_->setText(th(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 %3</span>%4").arg(name_, size_, state, temp)));
         cell_->setText(QString("<span style='color:#3584e4'>▼ Read</span> %1 &nbsp; <span style='color:#ff7800'>▲ Write</span> %2<br>"
                                "<span style='color:#33d17a'>● Active time</span> %3 % &nbsp;·&nbsp; Response %4 ms")
                            .arg(humanRate(d.readMBs), humanRate(d.writeMBs)).arg(d.busy, 0, 'f', 0).arg(d.respMs, 0, 'f', 1));
@@ -168,7 +186,7 @@ public:
     bool quitting = false;
 
     MainWindow(Sampler &s, History &h, UsageRing &ring) : s_(s), h_(h), ring_(ring) {
-        setWindowTitle("CPU Stat");
+        setWindowTitle("System Status");
         setWindowIcon(makeIcon());
         resize(1200, 900);
 
@@ -178,10 +196,10 @@ public:
         root->setSpacing(8);
 
         auto *head = new QHBoxLayout;
-        auto *title = new QLabel("<span style='color:#5ec8ff'>◆</span> <b>CPU Stat</b>");
+        auto *title = new QLabel("<span style='color:#5ec8ff'>◆</span> <b>System Status</b>");
         title->setStyleSheet("font-size:16px;");
         auto *model = new QLabel(QString("%1 · %2 threads").arg(QString::fromStdString(s.cpuModel)).arg(s.threads.size()));
-        model->setStyleSheet("color:#9a9aa2;");
+        model->setObjectName("dim");
         head->addWidget(title);
         head->addSpacing(12);
         head->addWidget(model);
@@ -231,7 +249,7 @@ public:
             m->addSeparator();
             m->addAction("Quit", this, [this] { quitting = true; close(); QApplication::quit(); });
             tray_->setContextMenu(m);
-            tray_->setToolTip("CPU Stat");
+            tray_->setToolTip("System Status");
             connect(tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason r) {
                 if (r == QSystemTrayIcon::Trigger) { isVisible() && !isMinimized() ? hide() : bringUp(); }
             });
@@ -265,14 +283,34 @@ public:
 
         // ---- CPU
         if (vis(cCpu_)) {
+            static const UsageRing::Metric kMet[] = {UsageRing::Usage, UsageRing::Temp, UsageRing::Freq};
+            const bool fr = cpuMetric_ == 2;
+            if (cpuMetric_ == 0) { cCpu_->setUnit("%");   cCpu_->setFixedY(100); cCpu_->setMinTop(0);  cCpu_->setYFormatter(nullptr); }
+            if (cpuMetric_ == 1) { cCpu_->setUnit("°C");  cCpu_->setFixedY(0);   cCpu_->setMinTop(60); cCpu_->setYFormatter(nullptr); }
+            if (fr)              { cCpu_->setUnit("GHz"); cCpu_->setFixedY(s_.maxFreqMHz > 0 ? s_.maxFreqMHz / 1000.0 : 0); cCpu_->setMinTop(1.0);
+                                   cCpu_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); }
             std::vector<ChartWidget::Series> ts;
-            {
-                ts.reserve(s_.threads.size());
-                for (size_t i = 0; i < s_.threads.size(); i++) {
-                    std::vector<float> v;
-                    ring_.fetch(int(i), now, range_, v);
-                    ts.push_back({QString("CPU%1").arg(i), Col::thread(int(i)), false, std::move(v)});
+            ts.reserve(s_.threads.size() + 1);
+            for (size_t i = 0; i < s_.threads.size(); i++) {
+                std::vector<float> v;
+                ring_.fetch(int(i), now, range_, v, kMet[cpuMetric_]);
+                if (fr) for (float &x : v) x /= 1000.0f;   // MHz -> GHz
+                ts.push_back({QString("CPU%1").arg(i), Col::thread(int(i)), false, std::move(v)});
+            }
+            {   // mean over all threads, drawn last (on top) as a thick orange line
+                std::vector<float> mean;
+                if (!ts.empty()) {
+                    const size_t n = ts[0].data.size();
+                    mean.assign(n, NAN);
+                    for (size_t j = 0; j < n; j++) {
+                        double sum = 0; int k = 0;
+                        for (const auto &s : ts) if (j < s.data.size() && !std::isnan(s.data[j])) { sum += s.data[j]; k++; }
+                        if (k) mean[j] = float(sum / k);
+                    }
                 }
+                ChartWidget::Series ms{"Mean", Col::mean(), false, std::move(mean)};
+                ms.width = 3.2f;
+                ts.push_back(std::move(ms));
             }
             cCpu_->setSeries(std::move(ts), now, 1);
         }
@@ -342,6 +380,7 @@ private:
     QScrollArea *scroll_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
     int range_ = 30;
+    int cpuMetric_ = getenv("CPUSTAT_METRIC") ? atoi(getenv("CPUSTAT_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;
     CpuLegend *legend_;
@@ -358,6 +397,26 @@ private:
         cCpu_->setFixedY(100);
         cCpu_->setMinimumHeight(200);
         legend_ = new CpuLegend;
+        {   // switch the top plot between usage / temperature / frequency
+            auto *row = new QHBoxLayout;
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(6);
+            auto *grp = new QButtonGroup(w);
+            grp->setExclusive(true);
+            const char *names[] = {"Usage", "Temperature", "Frequency"};
+            for (int i = 0; i < 3; i++) {
+                auto *b = new QPushButton(names[i]);
+                b->setObjectName("range");
+                b->setCheckable(true);
+                b->setCursor(Qt::PointingHandCursor);
+                if (i == 0) b->setChecked(true);
+                grp->addButton(b, i);
+                row->addWidget(b);
+            }
+            row->addStretch();
+            connect(grp, &QButtonGroup::idClicked, this, [this](int id) { cpuMetric_ = id; refresh(); });
+            v->addLayout(row);
+        }
         v->addWidget(cCpu_);
         v->addWidget(legend_);
         return new Section("CPU", w);
@@ -370,6 +429,7 @@ private:
         pcTemp_ = new PlotCell("Temperature", cTemp_);
         cFreq_ = new ChartWidget("GHz");
         cFreq_->setMinTop(1.0);
+        if (s_.maxFreqMHz > 0) cFreq_->setFixedY(s_.maxFreqMHz / 1000.0);   // cap at the CPU's maximum supported clock
         cFreq_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); });
         pcFreq_ = new PlotCell("Frequency", cFreq_);
         g->addCell(pcTemp_);
@@ -450,37 +510,99 @@ protected:
     void showEvent(QShowEvent *e) override { QMainWindow::showEvent(e); QTimer::singleShot(0, this, [this] { refresh(); }); }
 };
 
+// ---- theme: follow the desktop's dark / light setting --------------------------------------------------------------
+static bool detectDark(const QPalette &fallback) {
+    auto gs = [](const QStringList &args) {
+        QProcess p;
+        p.start("gsettings", args);
+        if (!p.waitForFinished(500)) { p.kill(); return QString(); }
+        return QString::fromUtf8(p.readAllStandardOutput()).trimmed().toLower();
+    };
+    const QString scheme = gs({"get", "org.gnome.desktop.interface", "color-scheme"});
+    if (scheme.contains("prefer-dark")) return true;
+    if (scheme.contains("prefer-light")) return false;
+    QString th = gs({"get", "org.cinnamon.desktop.interface", "gtk-theme"});      // Cinnamon / Linux Mint
+    if (th.isEmpty()) th = gs({"get", "org.gnome.desktop.interface", "gtk-theme"});  // GNOME, MATE, ...
+    if (th.isEmpty()) th = QString::fromUtf8(qgetenv("GTK_THEME")).toLower();
+    if (!th.isEmpty()) return th.contains("dark");
+    return fallback.color(QPalette::Window).lightness() < 128;
+}
+
+static void applyTheme(QApplication &app, bool dark) {
+    Col::g_dark = dark;
+    auto pick = [&](const char *d, const char *l) { return QColor(dark ? d : l); };
+    QPalette pal;
+    pal.setColor(QPalette::Window, Col::window());
+    pal.setColor(QPalette::WindowText, Col::text());
+    pal.setColor(QPalette::Base, Col::plotBg());
+    pal.setColor(QPalette::AlternateBase, Col::window());
+    pal.setColor(QPalette::Text, Col::text());
+    pal.setColor(QPalette::Button, pick("#36363a", "#ffffff"));
+    pal.setColor(QPalette::ButtonText, Col::text());
+    pal.setColor(QPalette::ToolTipBase, pick("#36363a", "#ffffff"));
+    pal.setColor(QPalette::ToolTipText, Col::text());
+    pal.setColor(QPalette::Highlight, pick("#2f4a63", "#3584e4"));
+    pal.setColor(QPalette::HighlightedText, QColor("#ffffff"));
+    pal.setColor(QPalette::PlaceholderText, Col::dim());
+    app.setPalette(pal);
+
+    QString css = R"(
+        QWidget { background:@BG@; color:@FG@; font-size:13px; }
+        QLabel { background:transparent; }
+        QLabel#dim { color:@DIM@; }
+        QLabel#plotTitle { font-weight:600; color:@FG@; }
+        QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:@FG@; }
+        QPushButton#range { background:@BTN@; border:1px solid @BTNB@; padding:5px 12px; border-radius:6px; color:@BTNT@; }
+        QPushButton#range:checked { background:@SEL@; border-color:@SELB@; color:@SELT@; }
+        QPushButton#turbo { background:@ONBG@; border:1px solid @ONB@; border-radius:14px; padding:4px 14px; color:@ONT@; font-weight:600; }
+        QPushButton#turbo[off="true"] { background:@OFFBG@; border-color:@OFFB@; color:@OFFT@; }
+        QPushButton#turbo:hover { background:@ONH@; }
+        QPushButton#turbo[off="true"]:hover { background:@OFFH@; }
+        QScrollArea { background:transparent; border:0; }
+        QScrollBar:vertical { background:@BG@; width:10px; }
+        QScrollBar::handle:vertical { background:@HANDLE@; border-radius:5px; min-height:24px; }
+        QScrollBar::add-line, QScrollBar::sub-line { height:0; }
+        QToolTip { background:@BTN@; color:@FG@; border:1px solid @HANDLE@; padding:4px; }
+    )";
+    const QList<QPair<QString, QString>> map = {
+        {"@BG@", Col::window().name()},   {"@FG@", Col::text().name()},        {"@DIM@", Col::dim().name()},
+        {"@BTN@", pick("#36363a", "#ffffff").name()},   {"@BTNB@", pick("#46464b", "#c0bfbc").name()},
+        {"@BTNT@", pick("#c8c8d0", "#3d3846").name()},   {"@SEL@", pick("#2f4a63", "#d4e6fa").name()},
+        {"@SELB@", pick("#5ec8ff", "#3584e4").name()},   {"@SELT@", pick("#ffffff", "#10243a").name()},
+        {"@HANDLE@", pick("#4a4a4f", "#b5b4b0").name()},
+        {"@ONBG@", pick("#1f3b2c", "#dff5e8").name()},   {"@ONB@", pick("#33d17a", "#26a269").name()},
+        {"@ONT@", pick("#5ff0a0", "#1a7a4c").name()},    {"@ONH@", pick("#285038", "#cdeedb").name()},
+        {"@OFFBG@", pick("#43301a", "#fff0dc").name()},  {"@OFFB@", pick("#ff8700", "#e66100").name()},
+        {"@OFFT@", pick("#ffa640", "#b34700").name()},   {"@OFFH@", pick("#573d20", "#ffe4c2").name()}};
+    for (const auto &kv : map) css.replace(kv.first, kv.second);
+    app.setStyleSheet(css);
+    for (QWidget *w : app.allWidgets()) w->update();   // custom-painted charts pick up the new colours
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    const QPalette sysPalette = app.palette();
     app.setApplicationName("cpustat");
     app.setQuitOnLastWindowClosed(false);
     app.setStyle("Fusion");
-    app.setStyleSheet(R"(
-        QWidget { background:#2b2b2e; color:#eeeef0; font-size:13px; }
-        QLabel { background:transparent; }
-        QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:#eeeef0; }
-        QPushButton#range { background:#36363a; border:1px solid #46464b; padding:5px 12px; border-radius:6px; color:#c8c8d0; }
-        QPushButton#range:checked { background:#2f4a63; border-color:#5ec8ff; color:#ffffff; }
-        QPushButton#turbo { background:#1f3b2c; border:1px solid #33d17a; border-radius:14px; padding:4px 14px; color:#5ff0a0; font-weight:600; }
-        QPushButton#turbo[off="true"] { background:#43301a; border-color:#ff8700; color:#ffa640; }
-        QPushButton#turbo:hover { background:#285038; }
-        QPushButton#turbo[off="true"]:hover { background:#573d20; }
-        QScrollArea { background:transparent; border:0; }
-        QScrollBar:vertical { background:#2b2b2e; width:10px; }
-        QScrollBar::handle:vertical { background:#4a4a4f; border-radius:5px; min-height:24px; }
-        QScrollBar::add-line, QScrollBar::sub-line { height:0; }
-        QToolTip { background:#36363a; color:#eeeef0; border:1px solid #4a4a4f; padding:4px; }
-    )");
-
+    applyTheme(app, [&] {
+        const char *f = getenv("CPUSTAT_THEME");   // test hook: light | dark
+        return f ? strcmp(f, "light") != 0 : detectDark(sysPalette);
+    }());
 
     bool minimized = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--minimized")) minimized = true;
-        else if (!strcmp(argv[i], "--help")) { puts("cpustat-app [--minimized]"); return 0; }
+        else if (!strcmp(argv[i], "--export-icons") && i + 1 < argc) {   // used by the packaging: writes cpustat-<size>.png
+            QDir().mkpath(argv[i + 1]);
+            for (int s : {16, 24, 32, 48, 64, 128, 256, 512}) drawIcon(s).save(QString("%1/cpustat-%2.png").arg(argv[i + 1]).arg(s));
+            return 0;
+        }
+        else if (!strcmp(argv[i], "--help")) { puts("cpustat-app [--minimized] [--export-icons DIR]"); return 0; }
     }
 
     // single instance: if already running, ask it to show its window
-    QLockFile lock(QDir::temp().filePath(QString("cpustat-app-%1.lock").arg(getuid())));
+    QLockFile lock(QDir::temp().filePath(QString("cpustat-app-%1%2.lock").arg(getuid()).arg(getenv("CPUSTAT_SHOT") ? "-test" : "")));
     lock.setStaleLockTime(0);
     if (!lock.tryLock(0)) {
         qint64 pid;
@@ -527,6 +649,18 @@ int main(int argc, char **argv) {
         QTimer::singleShot(15000, [&win] { win.prepareShot(); });
         QTimer::singleShot(20000, [&win, pre] { win.grab().save(pre + "-window.png"); win.shot().save(pre + "-full.png"); QApplication::quit(); });
     }
+    // follow theme changes made while the app is running (dconf holds the desktop settings)
+    QFileSystemWatcher themeWatch;
+    QTimer themeDebounce;
+    themeDebounce.setSingleShot(true);
+    themeDebounce.setInterval(700);
+    const QString dconfDir = QDir::homePath() + "/.config/dconf";
+    if (QDir(dconfDir).exists() && !getenv("CPUSTAT_THEME")) themeWatch.addPath(dconfDir);
+    QObject::connect(&themeWatch, &QFileSystemWatcher::directoryChanged, &themeDebounce, qOverload<>(&QTimer::start));
+    QObject::connect(&themeDebounce, &QTimer::timeout, [&] {
+        bool d = detectDark(sysPalette);
+        if (d != Col::g_dark) applyTheme(app, d);
+    });
     if (!minimized) win.show();
     else if (!QSystemTrayIcon::isSystemTrayAvailable()) win.show();
     return app.exec();

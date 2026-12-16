@@ -18,18 +18,20 @@
 #include <vector>
 
 namespace Col {
-inline QColor window() { return QColor(0x2b, 0x2b, 0x2e); }
-inline QColor plotBg() { return QColor(0x1e, 0x1e, 0x20); }
-inline QColor grid()   { return QColor(0x3a, 0x3a, 0x3e); }
-inline QColor frame()  { return QColor(0x4a, 0x4a, 0x4f); }
-inline QColor text()   { return QColor(0xee, 0xee, 0xf0); }
-inline QColor dim()    { return QColor(0x9a, 0x9a, 0xa2); }
+inline bool g_dark = true;   // follows the desktop theme (set from main.cpp)
+inline QColor window() { return g_dark ? QColor(0x2b, 0x2b, 0x2e) : QColor(0xf6, 0xf5, 0xf4); }
+inline QColor plotBg() { return g_dark ? QColor(0x1e, 0x1e, 0x20) : QColor(0xff, 0xff, 0xff); }
+inline QColor grid()   { return g_dark ? QColor(0x3a, 0x3a, 0x3e) : QColor(0xe3, 0xe2, 0xdf); }
+inline QColor frame()  { return g_dark ? QColor(0x4a, 0x4a, 0x4f) : QColor(0xc0, 0xbf, 0xbc); }
+inline QColor text()   { return g_dark ? QColor(0xee, 0xee, 0xf0) : QColor(0x2e, 0x34, 0x36); }
+inline QColor dim()    { return g_dark ? QColor(0x9a, 0x9a, 0xa2) : QColor(0x6b, 0x6b, 0x73); }
+inline QColor mean()   { return g_dark ? QColor(0xff, 0xff, 0xff) : QColor(0x00, 0x00, 0x00); }
 inline QColor cyan()   { return QColor(0x5e, 0xc8, 0xff); }
 inline QColor blue()   { return QColor(0x35, 0x84, 0xe4); }
-inline QColor orange() { return QColor(0xff, 0x78, 0x00); }
+inline QColor orange() { return g_dark ? QColor(0xff, 0x78, 0x00) : QColor(0xe6, 0x61, 0x00); }
 inline QColor red()    { return QColor(0xe0, 0x1b, 0x24); }
-inline QColor green()  { return QColor(0x33, 0xd1, 0x7a); }
-inline QColor yellow() { return QColor(0xf6, 0xd3, 0x2d); }
+inline QColor green()  { return g_dark ? QColor(0x33, 0xd1, 0x7a) : QColor(0x26, 0xa2, 0x69); }
+inline QColor yellow() { return g_dark ? QColor(0xf6, 0xd3, 0x2d) : QColor(0xc8, 0x88, 0x00); }
 inline QColor pink()   { return QColor(0xff, 0x7a, 0xc6); }
 inline QColor heat(double v, double warm, double hot, double crit) {
     if (std::isnan(v)) return dim();
@@ -44,6 +46,16 @@ inline QColor thread(int i) {
     return c;
 }
 }  // namespace Col
+
+// HTML snippets are written with the dark-theme colour literals; remap them for the light theme
+inline QString th(QString s) {
+    if (Col::g_dark) return s;
+    s.replace("#33d17a", Col::green().name());
+    s.replace("#ff7800", Col::orange().name());
+    s.replace("#9a9aa2", Col::dim().name());
+    s.replace("#eeeef0", Col::text().name());
+    return s;
+}
 
 inline QString relDur(int s) {
     if (s < 60) return QString("%1 secs").arg(s);
@@ -60,6 +72,7 @@ public:
         bool fill = false;
         std::vector<float> data;
         bool secondary = false;   // plotted against its own fixed 0-100 % axis on the right
+        float width = 0;          // >0: thick highlight line (e.g. the mean), drawn at this width
     };
 
     explicit ChartWidget(const QString &unit, QWidget *parent = nullptr) : QWidget(parent), unit_(unit) {
@@ -68,6 +81,7 @@ public:
         setMinimumWidth(150);
     }
     void setFixedY(double hi) { fixedHi_ = hi; }
+    void setUnit(const QString &u) { unit_ = u; }
     void setMinTop(double v) { minTop_ = v; }
     void setDecimals(int d) { dec_ = d; }
     void setYFormatter(std::function<QString(double)> f) { fmt_ = std::move(f); }
@@ -149,9 +163,9 @@ protected:
             p.setFont(f);
         } else {
             p.setPen(Col::dim());
-            for (int i = 4; i >= 2; i--) {
+            for (int i = 4; i >= 0; i--) {   // a label on every grid line: 0, 25, 50, 75, 100 %
                 int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
-                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, yText(ymax * i / 4.0));
+                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, i == 0 ? QString("0") : yText(ymax * i / 4.0));
             }
         }
 
@@ -184,7 +198,7 @@ protected:
                         }
                     }
                     poly << pts.back();
-                    QPen pen(series_[s].color, 1);
+                    QPen pen(series_[s].color, series_[s].width > 0 ? series_[s].width : 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
                     pen.setCosmetic(true);
                     p.setPen(pen);
                     p.drawPolyline(poly);
@@ -430,7 +444,7 @@ public:
         v->setSpacing(3);
         if (!title.isEmpty()) {
             auto *t = new QLabel(title);
-            t->setStyleSheet("font-weight:600;color:#c8c8d0;");
+            t->setObjectName("plotTitle");
             v->addWidget(t);
         }
         chart->setMinimumHeight(104);
@@ -442,7 +456,7 @@ public:
         v->addWidget(value_);
     }
     ChartWidget *chart() { return chart_; }
-    void setText(const QString &t) { value_->setText(t); }
+    void setText(const QString &t) { value_->setText(th(t)); }
 private:
     ChartWidget *chart_;
     QLabel *value_;

@@ -277,6 +277,11 @@ private:
             maxFreqMHz = mf > 0 ? mf / 1000.0 : 0;
             long long bf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/base_frequency").c_str());
             baseFreqMHz = bf > 0 ? bf / 1000.0 : 0;   // anything above this is turbo
+            // cpuinfo_max_freq drops to the base clock while turbo is disabled, so derive the real maximum from the
+            // intel_pstate turbo range: base + (turbo share of the P-states) x 100 MHz bus-clock steps
+            long long tp = atoll(readSmall("/sys/devices/system/cpu/intel_pstate/turbo_pct").c_str());
+            long long np = atoll(readSmall("/sys/devices/system/cpu/intel_pstate/num_pstates").c_str());
+            if (baseFreqMHz > 0 && tp > 0 && np > 0) maxFreqMHz = std::max(maxFreqMHz, baseFreqMHz + std::round(tp * np / 100.0) * 100.0);
         }
     }
 

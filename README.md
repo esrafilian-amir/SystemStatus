@@ -1,9 +1,9 @@
-# cpustat
+# System Status (cpustat)
 
 Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
 (read/write MB/s, active time, capacity, temperature), with smooth graphs of the last 30 s – 5 min.
 
-* `cpustat-app` – native Qt 6 window, drawn by hand (no QtCharts/QML/OpenGL). About 3% of *one* core while the window is open and ~0.3% when hidden in the system tray; roughly 12 MB of private memory.
+* `cpustat-app` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). About 3% of *one* core while the window is open and ~0.3% when hidden in the system tray; roughly 12 MB of private memory.
 * `cpustat` – the same idea as a terminal dashboard.
 
 Both read `/sys` and `/proc` directly: no root, no daemon, no database.
@@ -21,7 +21,7 @@ Runtime library for the prebuilt app: `sudo apt install libqt6widgets6`.
 To build from source: `sudo apt install qt6-base-dev cmake g++` then `./install.sh --build`.
 `./install.sh --autostart` starts the app minimised in the tray at login so history keeps recording.
 
-Then run `cpustat-app` or open **CPU Stat** from the menu and pin it to the taskbar. Uninstall: `./uninstall.sh`.
+Then run `cpustat-app` or open **System Status** from the menu and pin it to the taskbar. Uninstall: `./uninstall.sh`.
 
 ## Prebuilt releases
 

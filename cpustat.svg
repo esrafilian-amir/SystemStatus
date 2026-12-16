@@ -1,8 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="24" fill="#1e1f24"/>
-  <rect x="34" y="34" width="60" height="60" rx="8" fill="#2c2f38" stroke="#5ec8ff" stroke-width="4"/>
-  <g stroke="#5ec8ff" stroke-width="5" stroke-linecap="round">
-    <path d="M48 34V20M64 34V20M80 34V20M48 94v14M64 94v14M80 94v14M34 48H20M34 64H20M34 80H20M94 48h14M94 64h14M94 80h14"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#0d9f9b"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.24"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <clipPath id="tile"><rect x="3" y="3" width="122" height="122" rx="28"/></clipPath>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="28" fill="url(#bg)"/>
+  <g clip-path="url(#tile)">
+    <rect width="128" height="70" fill="url(#sheen)"/>
+    <path d="M14 92 C17.7 88.3 29.0 71.7 36 70 C43.0 68.3 48.7 86.3 56 82 C63.3 77.7 73.0 48.3 80 44 C87.0 39.7 92.3 58.0 98 56 C103.7 54.0 111.3 36.0 114 32 L114 128 L14 128 Z" fill="#fff" fill-opacity="0.22"/>
+    <path d="M14 92 C17.7 88.3 29.0 71.7 36 70 C43.0 68.3 48.7 86.3 56 82 C63.3 77.7 73.0 48.3 80 44 C87.0 39.7 92.3 58.0 98 56 C103.7 54.0 111.3 36.0 114 32" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <polyline points="42,78 54,66 64,74 76,52 86,60" fill="none" stroke="#ff5a4d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="114" cy="32" r="10" fill="#fff"/><circle cx="114" cy="32" r="5" fill="#ff7800"/>
 </svg>

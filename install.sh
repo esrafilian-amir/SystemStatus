@@ -20,6 +20,10 @@ mkdir -p "$BIN_DIR" "$ICON_DIR" "$APP_DIR"
 
 install -m 755 cpustat "$BIN_DIR/cpustat"
 install -m 644 cpustat.svg "$ICON_DIR/cpustat.svg"
+for n in 16 24 32 48 64 128 256 512; do   # PNG sizes: panels and window lists look these up first
+  d="$HOME/.local/share/icons/hicolor/${n}x${n}/apps"; mkdir -p "$d"
+  [ -f "icons/cpustat-$n.png" ] && install -m 644 "icons/cpustat-$n.png" "$d/cpustat.png"
+done
 
 # ---- native app: 1) binary shipped next to this script (release tarball)  2) latest prebuilt release  3) build from source
 HAVE_APP=0
@@ -53,8 +57,8 @@ if [ "$HAVE_APP" = 1 ]; then
   fi
 else
   # terminal fallback launcher
-  if   command -v gnome-terminal >/dev/null; then T="gnome-terminal --class=cpustat --title=\"CPU Stat\" --geometry=101x54 --"
-  elif command -v xfce4-terminal >/dev/null; then T="xfce4-terminal --title=\"CPU Stat\" --geometry=101x54 -x"
+  if   command -v gnome-terminal >/dev/null; then T="gnome-terminal --class=cpustat --title=\"System Status\" --geometry=101x54 --"
+  elif command -v xfce4-terminal >/dev/null; then T="xfce4-terminal --title=\"System Status\" --geometry=101x54 -x"
   elif command -v konsole        >/dev/null; then T="konsole -e"
   elif command -v kitty          >/dev/null; then T="kitty --class cpustat"
   elif command -v alacritty      >/dev/null; then T="alacritty --class cpustat -e"
@@ -73,7 +77,7 @@ command -v update-desktop-database >/dev/null && update-desktop-database "$APP_D
 echo
 echo "Installed."
 echo "  Terminal:  cpustat"
-[ "$HAVE_APP" = 1 ] && echo "  App:       cpustat-app   (or 'CPU Stat' in your application menu; pin it to the taskbar)"
+[ "$HAVE_APP" = 1 ] && echo "  App:       cpustat-app   (or 'System Status' in your application menu; pin it to the taskbar)"
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "  Note: $BIN_DIR is not on your PATH. Add to ~/.bashrc:  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;

@@ -270,6 +270,16 @@ public:
         root->addWidget(scroll_, 1);
         setCentralWidget(central);
 
+        // smooth scrolling: ~30 Hz ticker that only slides the pre-rendered plots (and only visible ones, only while shown)
+        charts_ = findChildren<ChartWidget *>();
+        auto *smooth = new QTimer(this);
+        smooth->setInterval(45);
+        connect(smooth, &QTimer::timeout, this, [this] {
+            if (!shouldDraw() || !(isActiveWindow() || forceVis_)) return;   // animate only while the window is in use
+            for (ChartWidget *c : charts_) if (vis(c)) c->tickScroll();
+        });
+        if (!getenv("CPUSTAT_NOSMOOTH")) smooth->start();   // (env: for measuring the cost of scrolling)
+
         if (QSystemTrayIcon::isSystemTrayAvailable()) {
             tray_ = new QSystemTrayIcon(makeIcon(), this);
             auto *m = new QMenu(this);
@@ -289,6 +299,7 @@ public:
     void bringUp() { showNormal(); raise(); activateWindow(); refresh(); }
     bool shouldDraw() const { return isVisible() && !isMinimized(); }
     bool forceVis_ = false;
+    QList<ChartWidget *> charts_;
     bool vis(const QWidget *w) const { return forceVis_ || (w->isVisible() && !w->visibleRegion().isEmpty()); }
     void prepareShot() { forceVis_ = true; scroll_->widget()->resize(1160, scroll_->widget()->sizeHint().height()); refresh(); }
     QPixmap shot() { forceVis_ = true; refresh(); QWidget *c = scroll_->widget(); c->resize(1160, c->sizeHint().height()); return c->grab(); }
@@ -313,9 +324,10 @@ public:
         if (vis(cCpu_)) {
             static const UsageRing::Metric kMet[] = {UsageRing::Usage, UsageRing::Temp, UsageRing::Freq};
             const bool fr = cpuMetric_ == 2;
+            cCpu_->setMinY(cpuMetric_ == 1 ? 25 : cpuMetric_ == 2 ? s_.minFreqMHz / 1000.0 : 0);
             if (cpuMetric_ == 0) { cCpu_->setUnit("%");   cCpu_->setFixedY(100); cCpu_->setMinTop(0);  cCpu_->setYFormatter(nullptr); }
             if (cpuMetric_ == 1) { cCpu_->setUnit("°C");  cCpu_->setFixedY(0);   cCpu_->setMinTop(60); cCpu_->setYFormatter(nullptr); }
-            if (fr)              { cCpu_->setUnit("GHz"); cCpu_->setFixedY(s_.maxFreqMHz > 0 ? s_.maxFreqMHz / 1000.0 : 0); cCpu_->setMinTop(1.0);
+            if (fr)              { cCpu_->setUnit("GHz"); cCpu_->setFixedY(freqCapGHz()); cCpu_->setMinTop(1.0);
                                    cCpu_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); }
             std::vector<ChartWidget::Series> ts;
             ts.reserve(s_.threads.size() + 1);
@@ -364,6 +376,8 @@ public:
             {
                 std::vector<float> f = fetch(5);
                 for (float &x : f) x /= 1000.0f;   // MHz -> GHz
+                cFreq_->setFixedY(freqCapGHz());
+                cFreq_->setMinY(s_.minFreqMHz / 1000.0);
                 cFreq_->setSeries({{"Average", Col::green(), true, std::move(f)}}, now, step);
             }
         }
@@ -454,10 +468,10 @@ private:
         auto *g = new ReflowGrid(270);
         cTemp_ = new ChartWidget("°C");
         cTemp_->setMinTop(60);
+        cTemp_->setMinY(25);
         pcTemp_ = new PlotCell("Temperature", cTemp_);
         cFreq_ = new ChartWidget("GHz");
         cFreq_->setMinTop(1.0);
-        if (s_.maxFreqMHz > 0) cFreq_->setFixedY(s_.maxFreqMHz / 1000.0);   // cap at the CPU's maximum supported clock
         cFreq_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); });
         pcFreq_ = new PlotCell("Frequency", cFreq_);
         g->addCell(pcTemp_);
@@ -490,6 +504,13 @@ private:
         return new Section("Disks", g);
     }
 
+    // top of the frequency axes: the base clock while turbo is off, the full turbo maximum while it is on
+    double freqCapGHz() const {
+        double mhz = (s_.turboOff() && s_.baseFreqMHz > 0) ? s_.baseFreqMHz : s_.maxFreqMHz;
+        mhz = std::max(mhz, s_.curMaxFreqMHz);   // unknown limits (VMs, odd drivers): never clip what the CPU actually does
+        return mhz > 0 ? mhz / 1000.0 : 0;
+    }
+
     void updateTurboButton() {
         if (!s_.turboAvailable()) { turboBtn_->hide(); return; }
         if (turboBtn_->isHidden()) turboBtn_->show();
@@ -506,13 +527,14 @@ private:
 
     void toggleTurbo() {
         bool off = s_.turboOff();
-        QString q = off ? "Re-enable Intel Turbo Boost and remove the permanent setting?"
-                        : "Disable Intel Turbo Boost PERMANENTLY?\n\nThe CPU will be capped at its base clock, also after every reboot, "
+        QString q = off ? "Re-enable Turbo Boost and remove the permanent setting?"
+                        : "Disable Turbo Boost PERMANENTLY?\n\nThe CPU will be capped at its base clock, also after every reboot, "
                           "until you re-enable it here. You will be asked for your password.";
         if (QMessageBox::question(this, "Turbo Boost", q) != QMessageBox::Yes) return;
-        QString nt = Sampler::kNoTurbo, conf = Sampler::kTurboConf;
-        QString script = off ? QString("echo 0 > %1 && rm -f %2").arg(nt, conf)
-                             : QString("echo 1 > %1 && echo 'w %1 - - - - 1' > %2").arg(nt, conf);
+        const QString nt = QString::fromStdString(s_.turboPath), conf = Sampler::kTurboConf;
+        const QString offV = s_.turboOffValue(), onV = s_.turboOnValue();
+        QString script = off ? QString("echo %3 > %1 && rm -f %2").arg(nt, conf, onV)
+                             : QString("echo %3 > %1 && echo 'w %1 - - - - %3' > %2").arg(nt, conf, offV);
         auto *p = new QProcess(this);
         connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError) {
             QMessageBox::warning(this, "Turbo Boost", "Could not start pkexec (polkit). Install policykit-1 or use the terminal version (press T).");

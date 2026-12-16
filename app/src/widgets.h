@@ -3,6 +3,7 @@
 #pragma once
 #include <QDateTime>
 #include <QMouseEvent>
+#include <QElapsedTimer>
 #include <QPainter>
 #include <QLinearGradient>
 #include <QPainterPath>
@@ -77,12 +78,14 @@ public:
 
     explicit ChartWidget(const QString &unit, QWidget *parent = nullptr) : QWidget(parent), unit_(unit) {
         setMouseTracking(true);
+        setAttribute(Qt::WA_OpaquePaintEvent);   // paintEvent covers every pixel: no parent repaint behind it
         setMinimumHeight(100);
         setMinimumWidth(150);
     }
     void setFixedY(double hi) { fixedHi_ = hi; }
     void setUnit(const QString &u) { unit_ = u; }
     void setMinTop(double v) { minTop_ = v; }
+    void setMinY(double v) { loY_ = v; }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
     void setDecimals(int d) { dec_ = d; }
     void setYFormatter(std::function<QString(double)> f) { fmt_ = std::move(f); }
 
@@ -90,11 +93,23 @@ public:
         series_ = std::move(s);
         end_ = end;
         step_ = step;
+        dirty_ = true;
+        age_.restart();
         update();
     }
 
+    // Called by the window's ~30 Hz ticker: slide the pre-rendered plot sideways between samples (smooth scrolling).
+    // Cheap: nothing is redrawn, an update() is only requested when the pixel offset actually changed.
+    void tickScroll() {
+        if (dirty_ || shift_P_ <= 0) return;
+        const int off = scrollOffset();
+        // repaint only when the plot has moved a visible amount: >= 1 px for slow plots, but at most ~15 repaints/s for fast ones
+        const int minStep = std::max(1, shift_P_ / 15);
+        if (std::abs(off - lastOff_) >= minStep) update(plot_);
+    }
+
 protected:
-    void paintEvent(QPaintEvent *) override {
+    void paintEvent(QPaintEvent *ev) override {
         QPainter p(this);
         const bool compact = width() < 420;
         bool sec = false;
@@ -103,79 +118,92 @@ protected:
         plot_ = QRect(L, T, width() - L - R, height() - T - B);
         if (plot_.width() < 20 || plot_.height() < 20) return;
         const int W = plot_.width();
-        p.fillRect(plot_, Col::plotBg());
+bool rerendered = false;
+        if (dirty_ || content_.isNull() || contentSize_ != plot_.size() || contentDark_ != Col::g_dark || decor_.size() != size()) { renderContent(sec, L, R, compact); rerendered = true; }
+        const double ymax = ymax_;
+
+        // the plot itself: a window onto the pre-rendered content, slid sideways by the time since the last sample
+        const int off = scrollOffset();
+        lastOff_ = off;
+
+        const bool scrollOnly = !decor_.isNull() && !rerendered && plot_.contains(ev->rect());   // a scroll step: margins are unchanged
+        if (!scrollOnly) p.drawPixmap(0, 0, decor_);   // pre-rendered window background and labels
+        p.drawPixmap(plot_.topLeft(), content_, QRect(off, 0, W, plot_.height()));
+        {   // static grid, drawn over the scrolling plot so that only the lines appear to move
+            QColor g = Col::grid();
+            g.setAlpha(150);
+            p.setPen(QPen(g, 1));
+            for (int i = 1; i < 4; i++) {
+                int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+                p.drawLine(plot_.left(), y, plot_.right(), y);
+            }
+            const int span0 = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
+            int nt0 = 6;
+            if (span0 >= 604800) nt0 = 7; else if (span0 == 300 || span0 == 900) nt0 = 5;
+            for (int k = 1; k < nt0; k++) {
+                int x = plot_.left() + k * (W - 1) / nt0;
+                p.drawLine(x, plot_.top(), x, plot_.bottom());
+            }
+        }
+
+        p.setPen(QPen(Col::frame(), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(plot_);
+        if (hoverX_ >= plot_.left() && hoverX_ <= plot_.right()) {
+            p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
+            p.drawLine(hoverX_, plot_.top(), hoverX_, plot_.bottom());
+        }
+    }
+
+    // Renders background, grid and every series once per sample into content_, one sample wider than the visible plot.
+    void renderContent(bool sec, int L, int R, bool compact) {
+        const int W = plot_.width(), H = plot_.height();
+        const int n = series_.empty() ? 0 : int(series_[0].data.size());
+        // content width Wp = W*n/(n-1): sliding the view by P = Wp - W pixels moves exactly one sample interval
+        const int Wp = n >= 3 ? int(std::lround(double(W) * n / (n - 1))) : W;
+        shift_P_ = Wp - W;
+        contentSize_ = plot_.size();
+        contentDark_ = Col::g_dark;
+        content_ = QPixmap(Wp, H);
+        content_.fill(Col::plotBg());     // opaque: one plain copy per frame. The grid is drawn over it at fixed positions.
+        QPainter p(&content_);
+        const QRect rc(0, 0, Wp, H);
 
         // decimate every series to one value per column
-        cols_.assign(series_.size(), std::vector<float>(W, NAN));
+        cols_.assign(series_.size(), std::vector<float>(Wp, NAN));
         double ymax = fixedHi_ > 0 ? fixedHi_ : minTop_;
         for (size_t s = 0; s < series_.size(); s++) {
             const std::vector<float> &d = series_[s].data;
-            const int n = int(d.size());
-            for (int c = 0; c < W && n; c++) {
-                int a = int(int64_t(c) * n / W), b = int(int64_t(c + 1) * n / W);
+            const int nn = int(d.size());
+            for (int c = 0; c < Wp && nn; c++) {
+                int a = int(int64_t(c) * nn / Wp), b = int(int64_t(c + 1) * nn / Wp);
                 if (b <= a) b = a + 1;
-                if (a >= n) break;
-                b = std::min(b, n);
+                if (a >= nn) break;
+                b = std::min(b, nn);
                 double sum = 0; int k = 0;
                 for (int i = a; i < b; i++) if (!std::isnan(d[i])) { sum += d[i]; k++; }
                 if (k) { cols_[s][c] = float(sum / k); if (fixedHi_ <= 0 && !series_[s].secondary) ymax = std::max(ymax, sum / k); }
             }
         }
-        if (fixedHi_ <= 0) ymax = niceCeil(ymax * 1.08);
+        if (fixedHi_ <= 0) {
+            if (loY_ > 0) {   // axis from loY_ to a top that makes the four grid steps round numbers (e.g. 25 / 45 / 65 / 85 / 105)
+                const double raw = (std::max(ymax * 1.04, loY_ + 4) - loY_) / 4;
+                double step = 100;
+                for (double st : {2.0, 5.0, 10.0, 20.0, 25.0, 50.0}) if (st >= raw) { step = st; break; }
+                ymax = loY_ + 4 * step;
+            } else {
+                ymax = niceCeil(ymax * 1.08);
+            }
+        }
         ymax_ = ymax;
 
-        // grid
-        const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
-        int nt = 6;
-        if (span >= 604800) nt = 7; else if (span == 300 || span == 900) nt = 5;
-        p.setPen(QPen(Col::grid(), 1));
-        for (int i = 1; i < 4; i++) {
-            int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
-            p.drawLine(plot_.left(), y, plot_.right(), y);
-        }
-        QFont f = font();
-        f.setPixelSize(compact ? 10 : 11);
-        p.setFont(f);
-        const int every = W < 260 ? 2 : 1;
-        for (int k = 0; k < nt; k++) {
-            int x = plot_.left() + k * (W - 1) / nt;
-            p.setPen(QPen(Col::grid(), 1));
-            if (k > 0) p.drawLine(x, plot_.top(), x, plot_.bottom());
-            if (span && k % every == 0) {
-                p.setPen(Col::dim());
-                p.drawText(QRect(x + 4, plot_.bottom() + 4, 80, 14), Qt::AlignLeft | Qt::AlignVCenter, relDur(span * (nt - k) / nt));
-            }
-        }
-        // y labels: right side normally. With a second axis: only "0" and the top value on each side,
-        // the unit once above the axis (left: primary, right: green secondary).
-        if (sec) {
-            QFont uf = font();
-            uf.setPixelSize(10);
-            p.setFont(uf);
-            p.setPen(Col::dim());
-            p.drawText(QRect(0, 1, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, unit_);
-            p.drawText(QRect(0, plot_.top() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(ymax, 'g', 3));
-            p.drawText(QRect(0, plot_.bottom() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, "0");
-            p.setPen(Col::green());
-            p.drawText(QRect(plot_.right() + 6, 1, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "%");
-            p.drawText(QRect(plot_.right() + 6, plot_.top() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "100");
-            p.drawText(QRect(plot_.right() + 6, plot_.bottom() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "0");
-            p.setFont(f);
-        } else {
-            p.setPen(Col::dim());
-            for (int i = 4; i >= 0; i--) {   // a label on every grid line: 0, 25, 50, 75, 100 %
-                int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
-                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, i == 0 ? QString("0") : yText(ymax * i / 4.0));
-            }
-        }
-
         // series: points every few pixels joined by a Catmull-Rom spline (smooth, like System Monitor)
-        p.setClipRect(plot_.adjusted(0, 0, 1, 1));
+        p.setClipRect(rc.adjusted(0, 0, 1, 1));
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool many = series_.size() > 8;
         const int nSamples = series_.empty() ? 1 : std::max(1, int(series_[0].data.size()));
-        const int sx = many ? std::max(4, W / std::min(nSamples, 120)) : std::max(2, W / std::min(nSamples, 220));
-        const double top = plot_.top(), bottom = plot_.bottom();
+        const int sx = many ? std::max(4, Wp / std::min(nSamples, 120)) : std::max(2, Wp / std::min(nSamples, 220));
+        const double top = rc.top(), bottom = rc.bottom();
         for (size_t s = 0; s < series_.size(); s++) {
             std::vector<QPointF> pts;
             auto flush = [&]() {
@@ -229,26 +257,73 @@ protected:
                 }
                 pts.clear();
             };
-            for (int c = 0; c < W; c += sx) {
+            for (int c = 0; c < Wp; c += sx) {
                 double sum = 0; int k = 0;
-                for (int j = c; j < std::min(W, c + sx); j++) { float v = cols_[s][j]; if (!std::isnan(v)) { sum += v; k++; } }
+                for (int j = c; j < std::min(Wp, c + sx); j++) { float v = cols_[s][j]; if (!std::isnan(v)) { sum += v; k++; } }
                 if (!k) { flush(); continue; }
                 double v = sum / k;
-                double y = bottom - std::min(1.0, std::max(0.0, v / (series_[s].secondary ? 100.0 : ymax))) * (plot_.height() - 1);
-                pts.emplace_back(plot_.left() + c + sx * 0.5, y);
+                double y = bottom - std::min(1.0, std::max(0.0, series_[s].secondary ? v / 100.0 : (v - loY_) / (ymax - loY_))) * (rc.height() - 1);
+                pts.emplace_back(rc.left() + c + sx * 0.5, y);
             }
             flush();
         }
         p.setClipping(false);
-        p.setRenderHint(QPainter::Antialiasing, false);
+        p.end();
+        renderDecor(sec, L, R, compact);
+        dirty_ = false;
+    }
 
-        p.setPen(QPen(Col::frame(), 1));
-        p.setBrush(Qt::NoBrush);
-        p.drawRect(plot_.adjusted(0, 0, 0, 0));
-        if (hoverX_ >= plot_.left() && hoverX_ <= plot_.right()) {
-            p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
-            p.drawLine(hoverX_, plot_.top(), hoverX_, plot_.bottom());
+    // Window colour, time labels and y labels, cached so a scroll step only has to copy pixmaps.
+    void renderDecor(bool sec, int L, int R, bool compact) {
+        decor_ = QPixmap(size());
+        QPainter p(&decor_);
+        p.fillRect(rect(), Col::window());
+        const int W = plot_.width();
+        const double ymax = ymax_;
+        // time labels (fixed, relative to now) and y labels
+        const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
+        int nt = 6;
+        if (span >= 604800) nt = 7; else if (span == 300 || span == 900) nt = 5;
+        QFont f = font();
+        f.setPixelSize(compact ? 10 : 11);
+        p.setFont(f);
+        const int every = W < 260 ? 2 : 1;
+        for (int k = 0; k < nt; k++) {
+            int x = plot_.left() + k * (W - 1) / nt;
+            if (span && k % every == 0) {
+                p.setPen(Col::dim());
+                p.drawText(QRect(x + 4, plot_.bottom() + 4, 80, 14), Qt::AlignLeft | Qt::AlignVCenter, relDur(span * (nt - k) / nt));
+            }
         }
+        // y labels: right side normally. With a second axis: only "0" and the top value on each side,
+        // the unit once above the axis (left: primary, right: green secondary).
+        if (sec) {
+            QFont uf = font();
+            uf.setPixelSize(10);
+            p.setFont(uf);
+            p.setPen(Col::dim());
+            p.drawText(QRect(0, 1, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, unit_);
+            p.drawText(QRect(0, plot_.top() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(ymax, 'g', 3));
+            p.drawText(QRect(0, plot_.bottom() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(loY_, 'g', 3));
+            p.setPen(Col::green());
+            p.drawText(QRect(plot_.right() + 6, 1, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "%");
+            p.drawText(QRect(plot_.right() + 6, plot_.top() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "100");
+            p.drawText(QRect(plot_.right() + 6, plot_.bottom() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "0");
+            p.setFont(f);
+        } else {
+            p.setPen(Col::dim());
+            for (int i = 4; i >= 0; i--) {   // a label on every grid line: 0, 25, 50, 75, 100 %
+                int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, (i == 0 && loY_ <= 0) ? QString("0") : yText(loY_ + (ymax - loY_) * i / 4.0));
+            }
+        }
+
+    }
+
+    int scrollOffset() const {
+        if (shift_P_ <= 0 || dirty_) return 0;
+        const double ph = std::min(1.0, double(age_.elapsed()) / (1000.0 * step_));
+        return int(std::lround(ph * shift_P_));
     }
 
     void mouseMoveEvent(QMouseEvent *e) override {
@@ -258,7 +333,10 @@ protected:
         int c = hoverX_ - plot_.left();
         if (c < 0 || c >= plot_.width() || cols_.size() != series_.size()) { QToolTip::hideText(); return; }
         const int n = int(series_[0].data.size());
-        time_t t = end_ - time_t(n - 1 - int64_t(c) * n / plot_.width()) * step_;
+        c += lastOff_;
+        const int Wp = int(cols_[0].size());
+        if (c >= Wp) c = Wp - 1;
+        time_t t = end_ - time_t(n - 1 - int64_t(c) * n / Wp) * step_;
         QString tip = QDateTime::fromSecsSinceEpoch(t).toString("ddd dd MMM hh:mm:ss");
         const size_t maxLines = 12;
         for (size_t s = 0; s < series_.size() && s < maxLines; s++) {
@@ -277,8 +355,13 @@ private:
     std::function<QString(double)> fmt_;
     time_t end_ = 0;
     int step_ = 1, dec_ = 1, hoverX_ = -1;
-    double fixedHi_ = 0, minTop_ = 1, ymax_ = 1;
+    double fixedHi_ = 0, minTop_ = 1, ymax_ = 1, loY_ = 0;
     QRect plot_;
+    QPixmap content_, decor_;       // pre-rendered plot area (one sample wider than the view) / labels and background
+    QSize contentSize_;
+    bool contentDark_ = true, dirty_ = true;
+    int shift_P_ = 0, lastOff_ = -1;
+    QElapsedTimer age_;
 
     QString yText(double v) const {
         if (fmt_) return fmt_(v);

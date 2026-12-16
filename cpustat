@@ -27,27 +27,29 @@ tempcolor() {   # $1 = millidegrees
     else printf '\e[38;5;77m'; fi
 }
 
-NT=/sys/devices/system/cpu/intel_pstate/no_turbo
+# turbo switch: Intel intel_pstate/no_turbo (1 = off) or the generic cpufreq/boost (0 = off; AMD, acpi-cpufreq)
+NT=/sys/devices/system/cpu/intel_pstate/no_turbo; OFFV=1; ONV=0
+if [ ! -e "$NT" ] && [ -e /sys/devices/system/cpu/cpufreq/boost ]; then NT=/sys/devices/system/cpu/cpufreq/boost; OFFV=0; ONV=1; fi
 TCONF=/etc/tmpfiles.d/cpustat-no-turbo.conf
 
-# [T] key: permanently disable / re-enable Intel Turbo Boost (needs sudo)
+# [T] key: permanently disable / re-enable Turbo Boost (needs sudo)
 toggle_turbo() {
     tput rmcup; tput cnorm
     echo
     if [ ! -e "$NT" ]; then
-        echo "  Intel Turbo control (intel_pstate) is not available on this machine."
-    elif [ "$(<$NT)" = 0 ]; then
+        echo "  No turbo/boost control (intel_pstate or cpufreq/boost) on this machine."
+    elif [ "$(<$NT)" = "$ONV" ]; then
         echo "  Turbo Boost is currently ENABLED."
         read -rp "  Disable it PERMANENTLY (stays off after reboot)? [y/N] " a
         if [[ $a == [yY]* ]]; then
-            sudo sh -c "echo 1 > $NT && echo 'w $NT - - - - 1' > $TCONF" \
+            sudo sh -c "echo $OFFV > $NT && echo 'w $NT - - - - $OFFV' > $TCONF" \
                 && echo "  Done: Turbo disabled permanently." || echo "  Failed."
         else echo "  Cancelled."; fi
     else
         echo "  Turbo Boost is currently DISABLED."
         read -rp "  Re-enable it (undo the permanent setting)? [y/N] " a
         if [[ $a == [yY]* ]]; then
-            sudo sh -c "echo 0 > $NT && rm -f $TCONF" \
+            sudo sh -c "echo $ONV > $NT && rm -f $TCONF" \
                 && echo "  Done: Turbo enabled again." || echo "  Failed."
         else echo "  Cancelled."; fi
     fi
@@ -166,7 +168,7 @@ while true; do
     avgf="--"; [ $nf -gt 0 ] && avgf=$(printf "%d.%02d GHz" $((sumf/nf/1000000)) $(((sumf/nf%1000000)/10000)))
     mc=$(tempcolor $maxt)
     if [ -e "$NT" ]; then
-        [ "$(<$NT)" = 1 ] && turbo=$'\e[38;5;208mOFF (permanent)'"$RST" || turbo=$'\e[38;5;77mON'"$RST"
+        [ "$(<$NT)" = "$OFFV" ] && turbo=$'\e[38;5;208mOFF (permanent)'"$RST" || turbo=$'\e[38;5;77mON'"$RST"
     else turbo="${DIM}n/a${RST}"; fi
     read -r _ u n sy idl iow irq sirq st _ < /proc/stat
     tot=$((u+n+sy+idl+iow+irq+sirq+st)); idle=$((idl+iow))

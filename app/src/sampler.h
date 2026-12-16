@@ -123,7 +123,7 @@ public:
     std::vector<Sensor> sensors;
     std::vector<DiskState> disks;
     std::string cpuModel;
-    double tmaxC = 94, maxFreqMHz = 0, baseFreqMHz = 0;
+    double tmaxC = 94, maxFreqMHz = 0, baseFreqMHz = 0, minFreqMHz = 0, curMaxFreqMHz = 0;
     int sockets = 1;
     double avgTemp = NAN, maxTemp = NAN, avgFreq = NAN, usage = 0;
     double sockTemp[4] = {NAN, NAN, NAN, NAN};
@@ -156,9 +156,18 @@ public:
         }
     }
 
-    bool turboAvailable() const { return access(kNoTurbo, R_OK) == 0; }
-    bool turboOff() const { return readSmall(kNoTurbo) == "1"; }
-    static constexpr const char *kNoTurbo = "/sys/devices/system/cpu/intel_pstate/no_turbo";
+    // Turbo/boost switch: Intel intel_pstate/no_turbo ("1" = boost off) or the generic cpufreq/boost ("0" = boost off;
+    // acpi-cpufreq on AMD/Intel, amd-pstate). Neither present (VMs, some ARM boards): no turbo control is offered.
+    std::string turboPath;
+    bool turboInverted = false;   // true: file holds 1 for "boost on"
+    void detectTurbo() {
+        if (access("/sys/devices/system/cpu/intel_pstate/no_turbo", R_OK) == 0) { turboPath = "/sys/devices/system/cpu/intel_pstate/no_turbo"; turboInverted = false; }
+        else if (access("/sys/devices/system/cpu/cpufreq/boost", R_OK) == 0) { turboPath = "/sys/devices/system/cpu/cpufreq/boost"; turboInverted = true; }
+    }
+    bool turboAvailable() const { return !turboPath.empty(); }
+    bool turboOff() const { return turboAvailable() && readSmall(turboPath) == (turboInverted ? "0" : "1"); }
+    const char *turboOffValue() const { return turboInverted ? "0" : "1"; }
+    const char *turboOnValue() const { return turboInverted ? "1" : "0"; }
     static constexpr const char *kTurboConf = "/etc/tmpfiles.d/cpustat-no-turbo.conf";
 
     void sample() {
@@ -272,11 +281,20 @@ private:
                 }
         }
         sockets = std::min(4, maxPkg + 1);
+        detectTurbo();
         if (!threads.empty()) {
             long long mf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/cpuinfo_max_freq").c_str());
             maxFreqMHz = mf > 0 ? mf / 1000.0 : 0;
+            long long lf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/cpuinfo_min_freq").c_str());
+            minFreqMHz = lf > 0 ? lf / 1000.0 : 0;     // lowest clock this CPU can run at: the frequency axes start here, not at 0
             long long bf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/base_frequency").c_str());
             baseFreqMHz = bf > 0 ? bf / 1000.0 : 0;   // anything above this is turbo
+            if (baseFreqMHz <= 0) {                   // no base_frequency file (AMD, older kernels): use the "@ 2.40GHz" of the model name
+                size_t at = cpuModel.find('@');
+                if (at != std::string::npos) { double g = atof(cpuModel.c_str() + at + 1); if (g > 0.3 && g < 10) baseFreqMHz = g * 1000.0; }
+            }
+            long long af = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/amd_pstate_max_freq").c_str());
+            if (af > 0) maxFreqMHz = std::max(maxFreqMHz, af / 1000.0);   // AMD: the real boost maximum, independent of the boost switch
             // cpuinfo_max_freq drops to the base clock while turbo is disabled, so derive the real maximum from the
             // intel_pstate turbo range: base + (turbo share of the P-states) x 100 MHz bus-clock steps
             long long tp = atoll(readSmall("/sys/devices/system/cpu/intel_pstate/turbo_pct").c_str());
@@ -344,13 +362,13 @@ private:
             long long v = s.f.readLL(-1);
             s.tempC = v >= 0 ? v / 1000.0 : NAN;
         }
-        double sumF = 0; int nF = 0;
+        double sumF = 0, curMaxF = 0; int nF = 0;
         for (size_t i = 0; i < threads.size(); i++) {
             ThreadState &t = threads[i];
             t.tempC = t.sensor >= 0 ? sensors[t.sensor].tempC : NAN;
             long long f = t.freq.ok() ? t.freq.readLL(-1) : -1;
             t.freqMHz = f >= 0 ? f / 1000.0 : NAN;
-            if (!std::isnan(t.freqMHz)) { sumF += t.freqMHz; nF++; }
+            if (!std::isnan(t.freqMHz)) { sumF += t.freqMHz; nF++; curMaxF = std::max(curMaxF, t.freqMHz); }
             uint64_t dT = tot[i] - t.pTot, dI = idle[i] - t.pIdle;
             t.usage = (t.pTot && dT) ? 100.0 * double(dT - std::min(dT, dI)) / double(dT) : 0;
             t.pTot = tot[i]; t.pIdle = idle[i];
@@ -359,6 +377,7 @@ private:
         usage = (pAllTot_ && dT) ? 100.0 * double(dT - std::min(dT, dI)) / double(dT) : 0;
         pAllTot_ = allTot; pAllIdle_ = allIdle;
         avgFreq = nF ? sumF / nF : NAN;
+        curMaxFreqMHz = curMaxF;
 
         double sum = 0, mx = -1; int n = 0;
         double ss[4] = {0, 0, 0, 0}; int sn[4] = {0, 0, 0, 0};

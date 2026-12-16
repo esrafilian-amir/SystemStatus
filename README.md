@@ -18,7 +18,7 @@ cd cpustat
 
 The installer uses, in this order: a binary next to the script → the latest prebuilt GitHub release → a build from source.
 Runtime library for the prebuilt app: `sudo apt install libqt6widgets6`.
-To build from source: `sudo apt install qt6-base-dev cmake g++` then `./install.sh --build`.
+The installer installs anything that is missing (Qt runtime or build tools, curl) with your package manager (apt, dnf, pacman, zypper); it asks before using sudo. Options: `--yes` (no questions), `--no-deps` (never install packages), `--build` (force a source build).
 `./install.sh --autostart` starts the app minimised in the tray at login so history keeps recording.
 
 Then run `cpustat-app` or open **System Status** from the menu and pin it to the taskbar. Uninstall: `./uninstall.sh`.

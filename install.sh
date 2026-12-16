@@ -8,7 +8,7 @@
 set -e
 cd "$(dirname "$(readlink -f "$0")")"
 
-REPO="esrafilian-amir/cpustat"
+REPO="esrafilian-amir/SystemStatus"
 BIN_DIR="$HOME/.local/bin"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 APP_DIR="$HOME/.local/share/applications"

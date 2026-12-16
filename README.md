@@ -13,8 +13,8 @@ Both read `/sys` and `/proc` directly: no root, no daemon, no database.
 ## Install
 
 ```bash
-git clone https://github.com/esrafilian-amir/cpustat.git
-cd cpustat
+git clone https://github.com/esrafilian-amir/SystemStatus.git
+cd SystemStatus
 ./install.sh
 ```
 

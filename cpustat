@@ -155,13 +155,13 @@ while true; do
             fill=$(( (f * 6 + maxf/2) / maxf )); (( fill > 6 )) && fill=6
             printf -v b1 "%${fill}s" ""; printf -v b2 "%$((6-fill))s" ""
             bar="${CY}${b1// /█}${DIM}${b2// /░}${RST}"
-            printf -v fs "%4d MHz" $((f/1000))
+            printf -v fs "%d.%02d GHz" $((f/1000000)) $(((f%1000000)/10000))
         else fs="  N/A   "; bar="${DIM}░░░░░░${RST}"; fi
         printf -v CELL[$id] "${DIM}%3s${RST}  ${tc}%-7s${RST}  ${FG}%s${RST}  %s" "$id" "$ts" "$fs" "$bar"
     done
     avgt="--"; [ $nt -gt 0 ] && printf -v avgt "%d.%d°C" $((sumt/nt/1000)) $(((sumt/nt%1000)/100))
     printf -v maxts "%d.%d°C" $((maxt/1000)) $(((maxt%1000)/100))
-    avgf="--"; [ $nf -gt 0 ] && avgf="$((sumf/nf/1000)) MHz"
+    avgf="--"; [ $nf -gt 0 ] && avgf=$(printf "%d.%02d GHz" $((sumf/nf/1000000)) $(((sumf/nf%1000000)/10000)))
     mc=$(tempcolor $maxt)
     if [ -e "$NT" ]; then
         [ "$(<$NT)" = 1 ] && turbo=$'\e[38;5;208mOFF (permanent)'"$RST" || turbo=$'\e[38;5;77mON'"$RST"

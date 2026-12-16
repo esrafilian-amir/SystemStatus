@@ -287,14 +287,18 @@ public:
                 ts.push_back({"CPU1 package", Col::pink(), false, fetch(3)});
             }
             cTemp_->setSeries(std::move(ts), now, step);
-            cFreq_->setSeries({{"Average", Col::green(), true, fetch(5)}}, now, step);
+            {
+                std::vector<float> f = fetch(5);
+                for (float &x : f) x /= 1000.0f;   // MHz -> GHz
+                cFreq_->setSeries({{"Average", Col::green(), true, std::move(f)}}, now, step);
+            }
         }
         if (vis(cTemp_)) {
             pcTemp_->setText(QString("Average %1 · Hottest %2")
                                  .arg(colored(s_.avgTemp, std::isnan(s_.avgTemp) ? "–" : QString("%1 °C").arg(s_.avgTemp, 0, 'f', 1)),
                                       colored(s_.maxTemp, std::isnan(s_.maxTemp) ? "–" : QString("%1 °C").arg(s_.maxTemp, 0, 'f', 1))));
             pcFreq_->setText(QString("Average %1 · CPU usage %2 %")
-                                 .arg(std::isnan(s_.avgFreq) ? QString("–") : QString("%1 MHz").arg(s_.avgFreq, 0, 'f', 0)).arg(s_.usage, 0, 'f', 0));
+                                 .arg(std::isnan(s_.avgFreq) ? QString("–") : QString("%1 GHz").arg(s_.avgFreq / 1000.0, 0, 'f', 2)).arg(s_.usage, 0, 'f', 0));
             updateTurboButton();
         }
 
@@ -357,8 +361,9 @@ private:
         cTemp_ = new ChartWidget("°C");
         cTemp_->setMinTop(60);
         pcTemp_ = new PlotCell("Temperature", cTemp_);
-        cFreq_ = new ChartWidget("MHz");
-        cFreq_->setMinTop(1000);
+        cFreq_ = new ChartWidget("GHz");
+        cFreq_->setMinTop(1.0);
+        cFreq_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); });
         pcFreq_ = new PlotCell("Frequency", cFreq_);
         auto *tc = new QWidget;
         auto *tv = new QVBoxLayout(tc);

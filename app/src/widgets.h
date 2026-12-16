@@ -85,7 +85,7 @@ protected:
         const bool compact = width() < 420;
         bool sec = false;
         for (const Series &s : series_) sec = sec || s.secondary;
-        const int L = sec ? (compact ? 56 : 62) : 6, R = compact ? 50 : 64, T = 6, B = 22;
+        const int L = sec ? 38 : 6, R = sec ? 34 : (compact ? 50 : 64), T = sec ? 18 : 6, B = 22;
         plot_ = QRect(L, T, width() - L - R, height() - T - B);
         if (plot_.width() < 20 || plot_.height() < 20) return;
         const int W = plot_.width();
@@ -132,15 +132,25 @@ protected:
                 p.drawText(QRect(x + 4, plot_.bottom() + 4, 80, 14), Qt::AlignLeft | Qt::AlignVCenter, relDur(span * (nt - k) / nt));
             }
         }
-        // y labels: right side normally; with a second axis the primary goes left and the secondary (green) right
-        for (int i = 4; i >= 2; i--) {
-            int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+        // y labels: right side normally. With a second axis: only "0" and the top value on each side,
+        // the unit once above the axis (left: primary, right: green secondary).
+        if (sec) {
+            QFont uf = font();
+            uf.setPixelSize(10);
+            p.setFont(uf);
             p.setPen(Col::dim());
-            if (sec) {
-                p.drawText(QRect(0, y - 8, L - 5, 16), Qt::AlignRight | Qt::AlignVCenter, yText(ymax * i / 4.0));
-                p.setPen(Col::green());
-                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, QString::number(25 * i) + " %");
-            } else {
+            p.drawText(QRect(0, 1, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, unit_);
+            p.drawText(QRect(0, plot_.top() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(ymax, 'g', 3));
+            p.drawText(QRect(0, plot_.bottom() - 7, L - 5, 14), Qt::AlignRight | Qt::AlignVCenter, "0");
+            p.setPen(Col::green());
+            p.drawText(QRect(plot_.right() + 6, 1, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "%");
+            p.drawText(QRect(plot_.right() + 6, plot_.top() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "100");
+            p.drawText(QRect(plot_.right() + 6, plot_.bottom() - 7, R - 6, 14), Qt::AlignLeft | Qt::AlignVCenter, "0");
+            p.setFont(f);
+        } else {
+            p.setPen(Col::dim());
+            for (int i = 4; i >= 2; i--) {
+                int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
                 p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, yText(ymax * i / 4.0));
             }
         }
@@ -303,7 +313,7 @@ protected:
             p.setPen(Col::heat(temp_[i], warm_, hot_, crit_));
             p.drawText(QRect(cx + 160, y, 38, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(temp_[i]) ? QString("–") : QString::number(temp_[i], 'f', 0) + "°");
             p.setPen(Col::dim());
-            p.drawText(QRect(cx + 204, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i], 'f', 0) + " MHz");
+            p.drawText(QRect(cx + 204, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i] / 1000.0, 'f', 2) + " GHz");
         }
     }
 

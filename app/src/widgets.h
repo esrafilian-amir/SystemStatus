@@ -149,9 +149,10 @@ bool rerendered = false;
         shift_P_ = Wp - W;
         contentSize_ = plot_.size();
         contentDark_ = Col::g_dark;
-        content_ = QPixmap(Wp + shift_P_, H);   // one spare spacing at the right, for samples that arrive late
+        content_ = QPixmap(Wp + 2 * shift_P_, H);   // one spare spacing on each side: late samples (right), the display buffer (left)
         content_.fill(Qt::transparent);   // only the lines scroll; background and grid live in the static decor layer, underneath
         QPainter p(&content_);
+        p.translate(shift_P_, 0);                  // the drawing area starts one spacing in
         const QRect rc(0, 0, Wp, H);
 
         // decimate every series to one value per column
@@ -351,8 +352,11 @@ bool rerendered = false;
         // rendered content (which is shifted by exactly one spacing) is seamless. Up to two spacings are allowed.
         const double bs = 1000.0 * std::max(1, step_);
         const double start = double(end_ / std::max(1, step_)) * bs;
-        const double ph = std::min(2.0, std::max(0.0, (double(QDateTime::currentMSecsSinceEpoch()) - start) / bs));
-        return int(std::lround(ph * shift_P_));
+        // Display buffer: the plot runs kDelayMs behind real time, so a sample that arrives a little late (sampling and
+        // rendering take time) is already in place before the line has to show it. Phase 1 = the newest sample at the edge.
+        static const double kDelayMs = [] { const char *e = getenv("CPUSTAT_DELAY_MS"); return e ? atof(e) : 500.0; }();
+        const double ph = std::min(2.0, std::max(-1.0, (double(QDateTime::currentMSecsSinceEpoch()) - start - kDelayMs) / bs));
+        return int(std::lround((ph + 1.0) * shift_P_));   // content has one spare spacing on each side
     }
 
     void mouseMoveEvent(QMouseEvent *e) override {

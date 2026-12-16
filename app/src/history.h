@@ -1,5 +1,4 @@
-// Fixed-size multi-resolution history: 1 s x 1 h, 10 s x 24 h, 60 s x 7 d per metric.
-// ~3 MB total for 30 metrics, no database, saved to one binary file.
+// Fixed-size history at 1 s resolution for the last hour (3700 samples) per metric, saved to one binary file.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -9,6 +8,35 @@
 #include <ctime>
 #include <string>
 #include <vector>
+
+// Builds one plotted series from the raw 1 s samples:
+//   raw samples -> optional causal smoothing -> mean per clock-aligned bucket (long ranges only).
+// Smoothing is an exponential filter (the steady-state Kalman filter of a constant-level model) with the given gain,
+// gain >= 1 means "off". It starts `warm` samples before the first plotted one, so a plotted value depends only on
+// the past samples (never on where the window starts) and stays the same while the plot scrolls.
+// Buckets are aligned to the wall clock, for the same reason.
+template <class Get>
+inline void buildSeries(time_t now, int rangeSec, int bucket, float gain, Get get, std::vector<float> &out) {
+    bucket = std::max(1, bucket);
+    const int nb = std::max(1, rangeSec / bucket);
+    const int64_t last = int64_t(now) / bucket;
+    const int64_t first = (last - nb + 1) * bucket;
+    const int warm = gain < 1.0f ? 40 : 0;
+    std::vector<double> sum(nb, 0.0);
+    std::vector<int> cnt(nb, 0);
+    double y = NAN;
+    for (int64_t s = first - warm; s <= int64_t(now); s++) {
+        const float x = get(s);
+        if (std::isnan(x)) { y = NAN; continue; }
+        y = (gain < 1.0f && !std::isnan(y)) ? y + double(gain) * (double(x) - y) : double(x);
+        if (s < first) continue;
+        const int b = int((s - first) / bucket);
+        if (b >= nb) break;
+        sum[b] += y; cnt[b]++;
+    }
+    out.assign(nb, NAN);
+    for (int b = 0; b < nb; b++) if (cnt[b]) out[b] = float(sum[b] / cnt[b]);
+}
 
 class History {
 public:
@@ -23,7 +51,7 @@ public:
 
     void init(int metrics) {
         m_ = metrics;
-        const int steps[3] = {1, 10, 60}, ns[3] = {330, 8640, 10080};   // only tier 0 (1 s x 5.5 min) is used
+        const int steps[3] = {1, 10, 60}, ns[3] = {3700, 1, 1};   // only tier 0 (1 s x ~1 h) is used
         for (int i = 0; i < kTiers; i++) {
             Tier &t = tiers_[i];
             t.step = steps[i]; t.n = ns[i];
@@ -59,18 +87,17 @@ public:
     static int tierFor(int) { return 0; }
     int stepOf(int tier) const { return tiers_[tier].step; }
 
-    // Fills out with range/step values ending at `now`, NaN where nothing was recorded.
-    void fetch(int tier, int m, time_t now, int rangeSec, std::vector<float> &out) const {
+    // Seconds covered by one plotted point: 1 s up to 5 min, 5 s for 30 min, 10 s for 1 h (about 360 points at most).
+    static int bucketFor(int rangeSec) { return rangeSec >= 3600 ? 10 : rangeSec >= 1800 ? 5 : 1; }
+
+    // Fills out with the plotted values for the last rangeSec seconds, NaN where nothing was recorded.
+    void fetch(int tier, int m, time_t now, int rangeSec, std::vector<float> &out, float gain = 1.0f) const {
         const Tier &t = tiers_[tier];
-        int nb = std::min(rangeSec / t.step, t.n);
-        out.assign(nb, NAN);
-        int64_t last = now / t.step;
-        for (int k = 0; k < nb; k++) {
-            int64_t b = last - nb + 1 + k;
-            if (b < 0) continue;
-            int slot = int(b % t.n);
-            if (t.stamp[slot] == uint32_t(b + 1)) out[k] = t.val[size_t(m) * t.n + slot];
-        }
+        buildSeries(now, rangeSec, bucketFor(rangeSec), gain, [&](int64_t b) -> float {
+            if (b < 0) return NAN;
+            const int slot = int(b % t.n);
+            return t.stamp[slot] == uint32_t(b + 1) ? t.val[size_t(m) * t.n + slot] : float(NAN);
+        }, out);
     }
 
     bool dirty() const { return dirty_; }
@@ -126,10 +153,10 @@ private:
     }
 };
 
-// Per-thread CPU usage for the last hour at 1 s resolution, one byte per sample (~340 KB for 96 threads).
+// Per-thread CPU usage / temperature / frequency for the last hour at 1 s resolution (~1.4 MB for 96 threads).
 class UsageRing {
 public:
-    static constexpr int kN = 330;
+    static constexpr int kN = 3700;
     enum Metric { Usage = 0, Temp = 1, Freq = 2 };
     void init(int threads) {
         t_ = threads;
@@ -151,18 +178,15 @@ public:
         }
     }
     // usage in %, temperature in deg C, frequency in MHz
-    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out, Metric m = Usage) const {
-        int nb = std::min(rangeSec, kN);
-        out.assign(nb, NAN);
-        for (int k = 0; k < nb; k++) {
-            int64_t b = int64_t(now) - nb + 1 + k;
-            int slot = int(b % kN);
-            if (b < 0 || stamp_[slot] != uint32_t(b + 1)) continue;
-            size_t i = size_t(thread) * kN + slot;
-            if (m == Usage) out[k] = float(use_[i]) / 2.55f;
-            else if (m == Temp) { if (temp_[i] != 255) out[k] = float(temp_[i]); }
-            else if (freq_[i]) out[k] = float(freq_[i]);
-        }
+    void fetch(int thread, time_t now, int rangeSec, std::vector<float> &out, Metric m = Usage, float gain = 1.0f) const {
+        buildSeries(now, rangeSec, History::bucketFor(rangeSec), gain, [&](int64_t b) -> float {
+            const int slot = int(b % kN);
+            if (b < 0 || stamp_[slot] != uint32_t(b + 1)) return NAN;
+            const size_t i = size_t(thread) * kN + slot;
+            if (m == Usage) return float(use_[i]) / 2.55f;
+            if (m == Temp) return temp_[i] != 255 ? float(temp_[i]) : float(NAN);
+            return freq_[i] ? float(freq_[i]) : float(NAN);
+        }, out);
     }
 private:
     int t_ = 0;

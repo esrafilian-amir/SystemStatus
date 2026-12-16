@@ -61,7 +61,7 @@ inline QString th(QString s) {
 inline QString relDur(int s) {
     if (s < 60) return QString("%1 secs").arg(s);
     if (s < 3600) return s % 60 == 0 ? QString("%1 min").arg(s / 60) : QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
-    if (s < 86400) return s % 3600 == 0 ? QString("%1 hours").arg(s / 3600) : QString("%1 h %2 min").arg(s / 3600).arg((s % 3600) / 60);
+    if (s < 86400) return s % 3600 == 0 ? QString("%1 hour%2").arg(s / 3600).arg(s / 3600 == 1 ? "" : "s") : QString("%1 h %2 min").arg(s / 3600).arg((s % 3600) / 60);
     return QString("%1 days").arg(s / 86400);
 }
 
@@ -83,9 +83,9 @@ public:
         setMinimumWidth(150);
     }
     void setFixedY(double hi) { fixedHi_ = hi; }
-    void setUnit(const QString &u) { unit_ = u; }
+    void setUnit(const QString &u) { if (u != unit_) holdTop_ = 0; unit_ = u; }
     void setMinTop(double v) { minTop_ = v; }
-    void setMinY(double v) { loY_ = v; }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
+    void setMinY(double v) { if (v != loY_) holdTop_ = 0; loY_ = v; }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
     void setDecimals(int d) { dec_ = d; }
     void setYFormatter(std::function<QString(double)> f) { fmt_ = std::move(f); }
 
@@ -182,6 +182,14 @@ bool rerendered = false;
             } else {
                 ymax = niceCeil(ymax * 1.08);
             }
+        }
+        if (fixedHi_ <= 0) {
+            // keep the axis top steady: it grows at once but only shrinks when the data falls below half of it, so a single
+            // peak sliding out of the window does not rescale (and visibly change) the whole plot
+            const long long key = (long long)n * step_ * 1000 + (long long)series_.size();
+            if (key != holdKey_) { holdKey_ = key; holdTop_ = 0; }
+            if (holdTop_ > 0 && ymax < holdTop_ && (ymax - loY_) > (holdTop_ - loY_) * 0.5) ymax = holdTop_;
+            holdTop_ = ymax;
         }
         ymax_ = ymax;
 
@@ -372,6 +380,8 @@ private:
     time_t end_ = 0;
     int step_ = 1, dec_ = 1, hoverX_ = -1;
     double fixedHi_ = 0, minTop_ = 1, ymax_ = 1, loY_ = 0;
+    double holdTop_ = 0;       // y-axis top kept between renders (see renderContent)
+    long long holdKey_ = 0;
     QRect plot_;
     QPixmap content_, decor_;       // pre-rendered plot area (one sample wider than the view) / labels and background
     QSize contentSize_;

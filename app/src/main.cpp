@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QSettings>
 #include <QScrollArea>
 #include <QSocketNotifier>
 #include <QStyle>
@@ -239,9 +240,27 @@ public:
         head->addWidget(turboBtn_);
         head->addStretch();
         auto *grp = new QButtonGroup(this);
-        const char *labels[] = {"30 sec", "1 min", "2 min", "5 min"};
-        const int secs[] = {30, 60, 120, 300};
-        for (int i = 0; i < 4; i++) {
+        {   // optional smoothing of the plotted data (off by default: the real values are shown)
+            QSettings cfg("cpustat", "system-status");
+            smooth_ = std::min(2, std::max(0, cfg.value("smoothing", 0).toInt()));
+            smoothBtn_ = new QPushButton;
+            smoothBtn_->setObjectName("range");
+            smoothBtn_->setCursor(Qt::PointingHandCursor);
+            smoothBtn_->setToolTip("Optional smoothing of the plots (a Kalman-style exponential filter).\nOff: raw values. Light: very small. Medium: calmer lines.\nHistory that is already drawn never changes.");
+            auto upd = [this] { static const char *n[] = {"Off", "Light", "Medium"}; smoothBtn_->setText(QString("Smoothing: %1").arg(n[smooth_])); };
+            upd();
+            connect(smoothBtn_, &QPushButton::clicked, this, [this, upd] {
+                smooth_ = (smooth_ + 1) % 3;
+                QSettings("cpustat", "system-status").setValue("smoothing", smooth_);
+                upd();
+                refresh();
+            });
+            head->addWidget(smoothBtn_);
+            head->addSpacing(10);
+        }
+        const char *labels[] = {"30 sec", "1 min", "5 min", "30 min", "1 hour"};
+        const int secs[] = {30, 60, 300, 1800, 3600};
+        for (int i = 0; i < 5; i++) {
             auto *b = new QPushButton(labels[i]);
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
@@ -251,6 +270,7 @@ public:
             head->addWidget(b);
         }
         connect(grp, &QButtonGroup::idClicked, this, [this](int id) { range_ = id; refresh(); });
+        if (const char *e = getenv("CPUSTAT_RANGE")) if (auto *rb = grp->button(atoi(e))) { rb->setChecked(true); range_ = atoi(e); }   // test hook
         root->addLayout(head);
 
         auto *content = new QWidget;
@@ -315,8 +335,9 @@ public:
         const double warm = s_.tmaxC * 0.70, hot = s_.tmaxC * 0.85, crit = s_.tmaxC * 0.95;
         const time_t now = time(nullptr);
         const int tier = History::tierFor(range_);
-        const int step = h_.stepOf(tier);
-        auto fetch = [&](int m) { std::vector<float> v; h_.fetch(tier, m, now, range_, v); return v; };
+        const int step = History::bucketFor(range_);           // seconds per plotted point
+        const float gain = smooth_ == 0 ? 1.0f : smooth_ == 1 ? 0.6f : 0.3f;   // exponential filter gain (1 = off)
+        auto fetch = [&](int m) { std::vector<float> v; h_.fetch(tier, m, now, range_, v, gain); return v; };
 
         updateTurboButton();
 
@@ -333,7 +354,7 @@ public:
             ts.reserve(s_.threads.size() + 1);
             for (size_t i = 0; i < s_.threads.size(); i++) {
                 std::vector<float> v;
-                ring_.fetch(int(i), now, range_, v, kMet[cpuMetric_]);
+                ring_.fetch(int(i), now, range_, v, kMet[cpuMetric_], gain);
                 if (fr) for (float &x : v) x /= 1000.0f;   // MHz -> GHz
                 ts.push_back({QString("CPU%1").arg(i), Col::thread(int(i)), false, std::move(v)});
             }
@@ -352,7 +373,7 @@ public:
                 ms.width = 3.2f;
                 ts.push_back(std::move(ms));
             }
-            cCpu_->setSeries(std::move(ts), now, 1);
+            cCpu_->setSeries(std::move(ts), now, step);
         }
         if (vis(legend_)) {
             std::vector<float> u, t, f;
@@ -422,6 +443,8 @@ private:
     QScrollArea *scroll_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
     int range_ = 30;
+    int smooth_ = 0;                 // 0 off, 1 light, 2 medium
+    QPushButton *smoothBtn_ = nullptr;
     int cpuMetric_ = getenv("CPUSTAT_METRIC") ? atoi(getenv("CPUSTAT_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CPU Stat
+Comment=Live CPU temperature and frequency dashboard
+Exec=@TERMINAL@ @BIN@
+Icon=cpustat
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=cpustat

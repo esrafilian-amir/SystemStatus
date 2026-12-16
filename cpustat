@@ -1,0 +1,106 @@
+#!/bin/bash
+# cpustat - modern live CPU dashboard (temp + freq per logical CPU). Ctrl+C to exit.
+interval="${1:-1}"
+sys=/sys/devices/system/cpu
+total=$(ls -d $sys/cpu[0-9]* | wc -l)
+rows=$(( (total + 2) / 3 ))
+W=99
+RST=$'\e[0m'; DIM=$'\e[38;5;240m'; BOLD=$'\e[1m'; CY=$'\e[38;5;81m'; FG=$'\e[38;5;252m'
+read -r maxf < $sys/cpu0/cpufreq/cpuinfo_max_freq 2>/dev/null; maxf=${maxf:-3900000}
+rule() { printf "${DIM}"; printf "%${W}s" "" | sed "s/ /$1/g"; printf "${RST}\n"; }
+
+# Thresholds derive from this CPU's own limit (coretemp "high"/temp_max), as % of it
+for d in /sys/class/hwmon/hwmon*; do
+    [ "$(<$d/name)" = coretemp ] && { read -r tmax < $d/temp2_max 2>/dev/null && break; }
+done
+tmax=${tmax:-94000}
+WARM=$((tmax*70/100)); HOT=$((tmax*85/100)); CRIT=$((tmax*95/100))
+deg() { printf "%d°" $(( ($1 + 500) / 1000 )); }
+
+tempcolor() {   # $1 = millidegrees
+    local c=$1
+    if   (( c >= CRIT )); then printf '\e[1;38;5;196m'
+    elif (( c >= HOT  )); then printf '\e[38;5;208m'
+    elif (( c >= WARM )); then printf '\e[38;5;220m'
+    else printf '\e[38;5;77m'; fi
+}
+
+cleanup() { rm -f "$tmp"; tput rmcup; tput cnorm; exit 0; }
+tmp=$(mktemp); trap cleanup INT TERM
+tput smcup; tput civis; tput clear
+el=$(tput el)
+declare -A T R
+prev_tot=0; prev_idle=0
+
+while true; do
+    T=(); R=()
+    for d in /sys/class/hwmon/hwmon*; do
+        [ "$(<$d/name)" = coretemp ] || continue
+        pk=$(basename "$(readlink -f $d/device)"); pk=${pk##*.}
+        for lab in $d/temp*_label; do
+            n=$(<$lab); [[ $n == Core\ * ]] || continue
+            R[$pk:${n#Core }]=$(<${lab%_label}_input)
+        done
+    done
+
+    declare -a CELL=(); sumt=0; nt=0; maxt=0; sumf=0; nf=0
+    for ((id=0; id<total; id++)); do
+        pk=$(<$sys/cpu$id/topology/physical_package_id)
+        co=$(<$sys/cpu$id/topology/core_id)
+        v=${R[$pk:$co]:-}
+        if [ -n "$v" ]; then
+            printf -v ts "%d.%d°C" $((v/1000)) $(((v%1000)/100))
+            tc=$(tempcolor $v)
+            sumt=$((sumt+v)); nt=$((nt+1)); (( v > maxt )) && maxt=$v
+        else ts="N/A"; tc=$DIM; fi
+        f=; read -r f < $sys/cpu$id/cpufreq/scaling_cur_freq 2>/dev/null
+        if [ -n "$f" ]; then
+            sumf=$((sumf+f)); nf=$((nf+1))
+            fill=$(( (f * 6 + maxf/2) / maxf )); (( fill > 6 )) && fill=6
+            printf -v b1 "%${fill}s" ""; printf -v b2 "%$((6-fill))s" ""
+            bar="${CY}${b1// /█}${DIM}${b2// /░}${RST}"
+            printf -v fs "%4d MHz" $((f/1000))
+        else fs="  N/A   "; bar="${DIM}░░░░░░${RST}"; fi
+        printf -v CELL[$id] "${DIM}%3s${RST}  ${tc}%-7s${RST}  ${FG}%s${RST}  %s" "$id" "$ts" "$fs" "$bar"
+    done
+    avgt="--"; [ $nt -gt 0 ] && printf -v avgt "%d.%d°C" $((sumt/nt/1000)) $(((sumt/nt%1000)/100))
+    printf -v maxts "%d.%d°C" $((maxt/1000)) $(((maxt%1000)/100))
+    avgf="--"; [ $nf -gt 0 ] && avgf="$((sumf/nf/1000)) MHz"
+    mc=$(tempcolor $maxt)
+    read -r _ u n sy idl iow irq sirq st _ < /proc/stat
+    tot=$((u+n+sy+idl+iow+irq+sirq+st)); idle=$((idl+iow))
+    dt=$((tot-prev_tot)); di=$((idle-prev_idle))
+    usage=0; [ $prev_tot -gt 0 ] && [ $dt -gt 0 ] && usage=$(( (100*(dt-di) + dt/2) / dt ))
+    prev_tot=$tot; prev_idle=$idle
+
+    {
+        rule ━
+        printf "  ${BOLD}${CY}◆ LIVE CPU DASHBOARD${RST}   ${DIM}%s · %d threads${RST}\n" \
+            "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | sed 's/(R)//g;s/(TM)//g;s/  */ /g')" "$total"
+        rule ━
+        printf "  ${DIM}AVG TEMP${RST} ${FG}%s${RST}    ${DIM}MAX TEMP${RST} ${mc}%s${RST}    ${DIM}AVG FREQ${RST} ${FG}%s${RST}    ${DIM}CPU USAGE${RST} ${FG}%s%%${RST}\n" \
+            "$avgt" "$maxts" "$avgf" "$usage"
+        rule ─
+        hdr="${DIM}CPU  TEMP     FREQ${RST}"
+        printf "  ${DIM}%-3s  %-7s  %-8s  %s${RST}" CPU TEMP FREQ "      "
+        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-8s  %s${RST}" CPU TEMP FREQ "      "
+        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-8s${RST}\n" CPU TEMP FREQ
+        rule ─
+        for ((i=0; i<rows; i++)); do
+            printf "  %s" "${CELL[$i]}"
+            for c in 1 2; do
+                j=$((i + c*rows))
+                printf "  ${DIM}│${RST}  "
+                [ $j -lt $total ] && printf "%s" "${CELL[$j]}"
+            done
+            printf "\n"
+        done
+        rule ─
+        printf "  \e[38;5;77m●${RST}${DIM} ok <%s   ${RST}\e[38;5;220m●${RST}${DIM} warm ≥%s   ${RST}\e[38;5;208m●${RST}${DIM} hot ≥%s   ${RST}\e[1;38;5;196m●${RST}${DIM} critical ≥%s${RST}" "$(deg $WARM)" "$(deg $WARM)" "$(deg $HOT)" "$(deg $CRIT)"
+        printf "          ${DIM}refresh %ss · Ctrl+C to exit${RST}\n" "$interval"
+    } > "$tmp"
+    tput cup 0 0
+    head -n $(( $(tput lines) - 1 )) "$tmp" | sed "s/\$/$el/"
+    tput ed
+    sleep "$interval"
+done

@@ -19,5 +19,6 @@ Then run `cpustat`, or launch **CPU Stat** from the app menu and pin it to the t
 
 ## Requirements
 - Linux with `/sys` (no extra packages; `lm-sensors` not needed)
+- Press **T** in the dashboard to permanently disable/re-enable Intel Turbo Boost (uses sudo; writes `/etc/tmpfiles.d/cpustat-no-turbo.conf`)
 - Intel CPU temperatures via the `coretemp` driver (AMD `k10temp` not yet supported: temps show N/A)
 - A Unicode-capable terminal

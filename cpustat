@@ -1,5 +1,6 @@
 #!/bin/bash
 # cpustat - modern live CPU dashboard (temp + freq per logical CPU). Ctrl+C to exit.
+
 interval="${1:-1}"
 sys=/sys/devices/system/cpu
 total=$(ls -d $sys/cpu[0-9]* | wc -l)
@@ -24,6 +25,35 @@ tempcolor() {   # $1 = millidegrees
     elif (( c >= WARM )); then printf '\e[38;5;220m'
     else printf '\e[38;5;77m'; fi
 }
+
+NT=/sys/devices/system/cpu/intel_pstate/no_turbo
+TCONF=/etc/tmpfiles.d/cpustat-no-turbo.conf
+
+# [T] key: permanently disable / re-enable Intel Turbo Boost (needs sudo)
+toggle_turbo() {
+    tput rmcup; tput cnorm
+    echo
+    if [ ! -e "$NT" ]; then
+        echo "  Intel Turbo control (intel_pstate) is not available on this machine."
+    elif [ "$(<$NT)" = 0 ]; then
+        echo "  Turbo Boost is currently ENABLED."
+        read -rp "  Disable it PERMANENTLY (stays off after reboot)? [y/N] " a
+        if [[ $a == [yY]* ]]; then
+            sudo sh -c "echo 1 > $NT && echo 'w $NT - - - - 1' > $TCONF" \
+                && echo "  Done: Turbo disabled permanently." || echo "  Failed."
+        else echo "  Cancelled."; fi
+    else
+        echo "  Turbo Boost is currently DISABLED."
+        read -rp "  Re-enable it (undo the permanent setting)? [y/N] " a
+        if [[ $a == [yY]* ]]; then
+            sudo sh -c "echo 0 > $NT && rm -f $TCONF" \
+                && echo "  Done: Turbo enabled again." || echo "  Failed."
+        else echo "  Cancelled."; fi
+    fi
+    sleep 2
+    tput smcup; tput civis; tput clear
+}
+
 
 cleanup() { rm -f "$tmp"; tput rmcup; tput cnorm; exit 0; }
 tmp=$(mktemp); trap cleanup INT TERM
@@ -67,6 +97,9 @@ while true; do
     printf -v maxts "%d.%d°C" $((maxt/1000)) $(((maxt%1000)/100))
     avgf="--"; [ $nf -gt 0 ] && avgf="$((sumf/nf/1000)) MHz"
     mc=$(tempcolor $maxt)
+    if [ -e "$NT" ]; then
+        [ "$(<$NT)" = 1 ] && turbo=$'\e[38;5;208mOFF (permanent)'"$RST" || turbo=$'\e[38;5;77mON'"$RST"
+    else turbo="${DIM}n/a${RST}"; fi
     read -r _ u n sy idl iow irq sirq st _ < /proc/stat
     tot=$((u+n+sy+idl+iow+irq+sirq+st)); idle=$((idl+iow))
     dt=$((tot-prev_tot)); di=$((idle-prev_idle))
@@ -78,8 +111,8 @@ while true; do
         printf "  ${BOLD}${CY}◆ LIVE CPU DASHBOARD${RST}   ${DIM}%s · %d threads${RST}\n" \
             "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | sed 's/(R)//g;s/(TM)//g;s/  */ /g')" "$total"
         rule ━
-        printf "  ${DIM}AVG TEMP${RST} ${FG}%s${RST}    ${DIM}MAX TEMP${RST} ${mc}%s${RST}    ${DIM}AVG FREQ${RST} ${FG}%s${RST}    ${DIM}CPU USAGE${RST} ${FG}%s%%${RST}\n" \
-            "$avgt" "$maxts" "$avgf" "$usage"
+        printf "  ${DIM}AVG TEMP${RST} ${FG}%s${RST}    ${DIM}MAX TEMP${RST} ${mc}%s${RST}    ${DIM}AVG FREQ${RST} ${FG}%s${RST}    ${DIM}CPU USAGE${RST} ${FG}%s%%${RST}    ${DIM}TURBO${RST} %s\n" \
+            "$avgt" "$maxts" "$avgf" "$usage" "$turbo"
         rule ─
         hdr="${DIM}CPU  TEMP     FREQ${RST}"
         printf "  ${DIM}%-3s  %-7s  %-8s  %s${RST}" CPU TEMP FREQ "      "
@@ -97,10 +130,11 @@ while true; do
         done
         rule ─
         printf "  \e[38;5;77m●${RST}${DIM} ok <%s   ${RST}\e[38;5;220m●${RST}${DIM} warm ≥%s   ${RST}\e[38;5;208m●${RST}${DIM} hot ≥%s   ${RST}\e[1;38;5;196m●${RST}${DIM} critical ≥%s${RST}" "$(deg $WARM)" "$(deg $WARM)" "$(deg $HOT)" "$(deg $CRIT)"
-        printf "          ${DIM}refresh %ss · Ctrl+C to exit${RST}\n" "$interval"
+        printf "\n  ${DIM}[T] turbo · refresh %ss · Ctrl+C to exit${RST}\n" "$interval"
     } > "$tmp"
     tput cup 0 0
     head -n $(( $(tput lines) - 1 )) "$tmp" | sed "s/\$/$el/"
     tput ed
-    sleep "$interval"
+    key=""; read -rsn1 -t "$interval" key
+    [[ $key == [tT] ]] && toggle_turbo
 done

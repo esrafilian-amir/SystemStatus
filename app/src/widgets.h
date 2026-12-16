@@ -157,6 +157,9 @@ bool rerendered = false;
         // decimate every series to one value per column
         cols_.assign(series_.size(), std::vector<float>(Wp, NAN));
         double ymax = fixedHi_ > 0 ? fixedHi_ : minTop_;
+        if (fixedHi_ <= 0)
+            for (const Series &sr : series_)
+                if (!sr.secondary) for (float v : sr.data) if (!std::isnan(v)) ymax = std::max(ymax, double(v));
         for (size_t s = 0; s < series_.size(); s++) {
             const std::vector<float> &d = series_[s].data;
             const int nn = int(d.size());
@@ -167,7 +170,7 @@ bool rerendered = false;
                 b = std::min(b, nn);
                 double sum = 0; int k = 0;
                 for (int i = a; i < b; i++) if (!std::isnan(d[i])) { sum += d[i]; k++; }
-                if (k) { cols_[s][c] = float(sum / k); if (fixedHi_ <= 0 && !series_[s].secondary) ymax = std::max(ymax, sum / k); }
+                if (k) cols_[s][c] = float(sum / k);
             }
         }
         if (fixedHi_ <= 0) {
@@ -187,7 +190,6 @@ bool rerendered = false;
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool many = series_.size() > 8;
         const int nSamples = series_.empty() ? 1 : std::max(1, int(series_[0].data.size()));
-        const int sx = many ? std::max(4, Wp / std::min(nSamples, 120)) : std::max(2, Wp / std::min(nSamples, 220));
         const double top = rc.top(), bottom = rc.bottom();
         for (size_t s = 0; s < series_.size(); s++) {
             std::vector<QPointF> pts;
@@ -200,11 +202,13 @@ bool rerendered = false;
                 } else if (n >= 2 && many) {
                     // cheap smooth line: Catmull-Rom sampled 3x per segment, drawn as one cosmetic polyline
                     QPolygonF poly;
-                    poly.reserve(n * 3);
+                    // chords of about 2.5 px: long segments (short time ranges) get many sub-points, so curves look round, not angular
+                    const int sub = std::max(3, std::min(24, int(std::ceil((pts[1].x() - pts[0].x()) / 2.5))));
+                    poly.reserve(n * sub);
                     for (int i = 0; i < n - 1; i++) {
                         const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, n - 1)];
-                        for (int k = 0; k < 3; k++) {
-                            double t = k / 3.0, t2 = t * t, t3 = t2 * t;
+                        for (int k = 0; k < sub; k++) {
+                            double t = double(k) / sub, t2 = t * t, t3 = t2 * t;
                             double x = 0.5 * ((2 * p1.x()) + (-p0.x() + p2.x()) * t + (2 * p0.x() - 5 * p1.x() + 4 * p2.x() - p3.x()) * t2 + (-p0.x() + 3 * p1.x() - 3 * p2.x() + p3.x()) * t3);
                             double y = 0.5 * ((2 * p1.y()) + (-p0.y() + p2.y()) * t + (2 * p0.y() - 5 * p1.y() + 4 * p2.y() - p3.y()) * t2 + (-p0.y() + 3 * p1.y() - 3 * p2.y() + p3.y()) * t3);
                             poly << QPointF(x, std::min(bottom, std::max(top, y)));
@@ -242,14 +246,31 @@ bool rerendered = false;
                 }
                 pts.clear();
             };
-            for (int c = 0; c < Wp; c += sx) {
-                double sum = 0; int k = 0;
-                for (int j = c; j < std::min(Wp, c + sx); j++) { float v = cols_[s][j]; if (!std::isnan(v)) { sum += v; k++; } }
-                if (!k) { flush(); continue; }
-                double v = sum / k;
-                double y = bottom - std::min(1.0, std::max(0.0, series_[s].secondary ? v / 100.0 : (v - loY_) / (ymax - loY_))) * (rc.height() - 1);
-                pts.emplace_back(rc.left() + c + sx * 0.5, y);
+            // One point per sample (or per group of samples when they are denser than ~4 px), placed at the sample's exact
+            // position: the content slides by exactly one sample spacing per second, so what is already drawn never changes.
+            // Groups are tied to absolute sample times, so their boundaries do not move when the data window moves.
+            const std::vector<float> &d = series_[s].data;
+            const int nn = int(d.size());
+            const double spacing = double(Wp) / std::max(1, nn);
+            const int g = many ? std::max(1, int(std::ceil(4.0 / spacing))) : 1;
+            const long long absBase = (long long)(end_ / std::max(1, step_)) - (nn - 1);
+            auto floorDiv = [](long long a, long long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
+            long long curG = 0; double sumV = 0, sumX = 0; int k = 0;
+            auto addPt = [&]() {
+                if (!k) return;
+                const double v = sumV / k;
+                const double y = bottom - std::min(1.0, std::max(0.0, series_[s].secondary ? v / 100.0 : (v - loY_) / (ymax - loY_))) * (rc.height() - 1);
+                pts.emplace_back(rc.left() + sumX / k, y);
+                sumV = sumX = 0; k = 0;
+            };
+            for (int i = 0; i < nn; i++) {
+                if (std::isnan(d[i])) { addPt(); flush(); continue; }
+                const long long gid = floorDiv(absBase + i, g);
+                if (k && gid != curG) addPt();
+                curG = gid;
+                sumV += d[i]; sumX += (i + 0.5) * spacing; k++;
             }
+            addPt();
             flush();
         }
         p.setClipping(false);

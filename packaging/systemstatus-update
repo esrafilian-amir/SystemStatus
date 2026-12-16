@@ -1,0 +1,36 @@
+#!/bin/bash
+# Installs the newest System Status build from GitHub if it is newer than the installed one.
+#   systemstatus-update           check, ask, then install
+#   systemstatus-update --check   only report whether an update exists
+#   systemstatus-update --yes     install without asking
+# (If you added the apt repository, 'sudo apt update && sudo apt upgrade' does the same automatically.)
+set -euo pipefail
+REPO="esrafilian-amir/SystemStatus"
+URL="${SYSTEMSTATUS_DEB_URL:-https://github.com/$REPO/releases/latest/download/systemstatus_amd64.deb}"   # override only for testing
+CHECK=0; YES=0
+for a in "$@"; do
+  case "$a" in
+    --check) CHECK=1;; -y|--yes) YES=1;;
+    -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    *) echo "unknown option $a (try --help)" >&2; exit 1;;
+  esac
+done
+command -v curl >/dev/null || { echo "curl is required: sudo apt install curl" >&2; exit 1; }
+
+cur=$(dpkg-query -W -f='${Version}' systemstatus 2>/dev/null || true)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+echo "Checking $REPO for the latest build..."
+curl -fsSL "$URL" -o "$tmp/s.deb" || { echo "Could not download the latest release." >&2; exit 1; }
+new=$(dpkg-deb -f "$tmp/s.deb" Version)
+
+if [ -n "$cur" ] && ! dpkg --compare-versions "$new" gt "$cur"; then
+  echo "System Status is up to date ($cur)."; exit 0
+fi
+echo "Installed: ${cur:-none}   Available: $new"
+[ "$CHECK" = 1 ] && exit 0
+if [ "$YES" != 1 ]; then
+  read -rp "Install it now (uses sudo)? [Y/n] " ans
+  case "$ans" in [nN]*) exit 0;; esac
+fi
+sudo apt-get install -y "$tmp/s.deb"
+echo "Updated to $new. Restart any open System Status window."

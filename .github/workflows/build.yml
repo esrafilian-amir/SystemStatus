@@ -3,7 +3,7 @@ name: Monthly build
 on:
   schedule:
     - cron: "0 3 1 * *"      # 03:00 UTC on the 1st of every month
-  workflow_dispatch:          # run it by hand from the Actions tab (do this once to create the first release)
+  workflow_dispatch:          # run it by hand from the Actions tab
 
 permissions:
   contents: write             # needed to publish the release
@@ -11,11 +11,13 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      debfile: ${{ steps.deb.outputs.debfile }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install build dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qt6-base-dev cmake g++ make
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qt6-base-dev cmake g++ make fakeroot apt-utils
 
       - name: Build
         run: |
@@ -23,7 +25,7 @@ jobs:
           cmake --build app/build -j"$(nproc)"
           strip app/build/cpustat-app
 
-      - name: Package
+      - name: Package (tar.gz)
         run: |
           mkdir -p dist/cpustat
           cp app/build/cpustat-app VERSION cpustat cpustat.svg install.sh uninstall.sh README.md \
@@ -31,12 +33,72 @@ jobs:
           cp -r icons dist/cpustat/
           tar -czf cpustat-linux-x86_64.tar.gz -C dist cpustat
 
+      - name: Package (.deb)
+        id: deb
+        run: |
+          # The version grows with every build so that 'apt upgrade' sees new builds as newer.
+          DEBVER="$(cat VERSION)+$(date -u +%Y%m%d)"
+          packaging/build-deb.sh app/build/cpustat-app "$DEBVER" "systemstatus_${DEBVER}_amd64.deb"
+          cp "systemstatus_${DEBVER}_amd64.deb" systemstatus_amd64.deb      # fixed name for the "latest" download URL
+          echo "debfile=systemstatus_${DEBVER}_amd64.deb" >> "$GITHUB_OUTPUT"
+          echo "DEBFILE=systemstatus_${DEBVER}_amd64.deb" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: ${{ steps.deb.outputs.debfile }}
+
       - name: Publish release "latest"
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest cpustat-linux-x86_64.tar.gz \
+          gh release create latest cpustat-linux-x86_64.tar.gz systemstatus_amd64.deb "$DEBFILE" \
             --title "System Status v$(cat VERSION) (build $(date -u +%Y-%m))" \
-            --notes "Automatic monthly build of cpustat-app (Qt 6, Ubuntu 24.04). Needs: sudo apt install libqt6widgets6" \
+            --notes "Automatic monthly build (Qt 6, Ubuntu 24.04). Install: sudo apt install ./systemstatus_amd64.deb   (or add the apt repository, see the README)." \
             --latest
+
+  # The apt repository is only published once the secret GPG_PRIVATE_KEY exists (see README).
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.c.outputs.enabled }}
+    steps:
+      - id: c
+        env:
+          KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else echo "enabled=false" >> "$GITHUB_OUTPUT"; echo "::notice::GPG_PRIVATE_KEY is not set - skipping the apt repository"; fi
+
+  apt-repo:
+    needs: [build, check]
+    if: needs.check.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - name: Build and sign the repository
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils
+          packaging/make-apt-repo.sh "${{ needs.build.outputs.debfile }}" site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: apt-repo
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4

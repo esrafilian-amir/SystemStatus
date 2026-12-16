@@ -12,6 +12,30 @@ Both read `/sys` and `/proc` directly: no root, no daemon, no database.
 
 ## Install
 
+### Option 1: apt repository (recommended: `apt upgrade` keeps it current)
+
+```bash
+curl -fsSL https://esrafilian-amir.github.io/SystemStatus/key.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/systemstatus.gpg
+echo "deb [signed-by=/etc/apt/keyrings/systemstatus.gpg] https://esrafilian-amir.github.io/SystemStatus stable main" | sudo tee /etc/apt/sources.list.d/systemstatus.list
+sudo apt update && sudo apt install systemstatus
+```
+
+After that, every `sudo apt update && sudo apt upgrade` installs the newest monthly build. Remove with `sudo apt remove systemstatus`.
+
+### Option 2: a single `.deb`
+
+```bash
+curl -fsSL -o /tmp/systemstatus.deb https://github.com/esrafilian-amir/SystemStatus/releases/latest/download/systemstatus_amd64.deb
+sudo apt install /tmp/systemstatus.deb
+```
+
+To update later, run `systemstatus-update` (installed with the package). It compares the newest release with the installed version and installs it if it is newer
+(`--check` only reports, `--yes` skips the question).
+
+Both options install `cpustat-app` (the window), `cpustat` (terminal version) and the menu entry **System Status** system-wide. Packages are built on Ubuntu 24.04 (Qt 6.4) for x86-64: they work on Ubuntu 24.04+ and current Linux Mint; older distributions need Option 3. The `pkexec` package (Recommends) is needed only for the Turbo Boost button.
+
+### Option 3: from source or without root (any distribution)
+
 ```bash
 git clone https://github.com/esrafilian-amir/SystemStatus.git
 cd SystemStatus
@@ -19,16 +43,28 @@ cd SystemStatus
 ```
 
 The installer uses, in this order: a binary next to the script → the latest prebuilt GitHub release → a build from source.
-Runtime library for the prebuilt app: `sudo apt install libqt6widgets6`.
-The installer installs anything that is missing (Qt runtime or build tools, curl) with your package manager (apt, dnf, pacman, zypper); it asks before using sudo. Options: `--yes` (no questions), `--no-deps` (never install packages), `--build` (force a source build).
+It installs anything that is missing (Qt runtime or build tools, curl) with your package manager (apt, dnf, pacman, zypper); it asks before using sudo. Options: `--yes` (no questions), `--no-deps` (never install packages), `--build` (force a source build).
 `./install.sh --autostart` starts the app minimised in the tray at login so history keeps recording.
+It installs into `~/.local`. Uninstall: `./uninstall.sh`. Do not combine it with the apt package (two copies of the command).
 
-Then run `cpustat-app` or open **System Status** from the menu and pin it to the taskbar. Uninstall: `./uninstall.sh`.
+Then run `cpustat-app` or open **System Status** from the menu and pin it to the taskbar.
 
-## Prebuilt releases
+## Releases and the apt repository (for maintainers)
 
-GitHub Actions builds the app once a month (1st, 03:00 UTC) and publishes it as the `latest` release
-(`.github/workflows/build.yml`). Run the workflow once from the **Actions** tab to create the first release.
+GitHub Actions (`.github/workflows/build.yml`) runs on the 1st of every month (03:00 UTC) and by hand from the **Actions** tab. It builds the app, publishes the `latest` release
+(tarball plus `systemstatus_amd64.deb`) and, once the one-time setup below is done, also publishes the signed apt repository to GitHub Pages.
+The package version is `<VERSION>+<YYYYMMDD>` (for example `1.0+20270101`), so every build is newer than the last and `apt upgrade` picks it up. Change `VERSION` for a new feature release.
+
+One-time setup for the apt repository (the workflow skips it until the secret exists):
+
+1. Create a signing key without a passphrase and print the private key:
+   ```bash
+   gpg --batch --passphrase '' --quick-generate-key "SystemStatus Repo <esrafilian-amir@users.noreply.github.com>" rsa4096 sign never
+   gpg --armor --export-secret-keys "SystemStatus Repo"
+   ```
+2. GitHub → repository **Settings → Secrets and variables → Actions → New repository secret**: name `GPG_PRIVATE_KEY`, value = the whole printed key. Keep a private backup of the key; if it is lost, users have to add a new public key.
+3. **Settings → Pages → Source: GitHub Actions.**
+4. Run the workflow once. The repository then lives at `https://esrafilian-amir.github.io/SystemStatus/` (`packaging/make-apt-repo.sh` builds and signs it).
 
 ## Notes
 

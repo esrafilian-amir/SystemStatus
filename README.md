@@ -1,24 +1,37 @@
 # cpustat
 
-Live, colour-coded CPU dashboard for the terminal: per-thread temperature and
-frequency in three columns, summary line (avg/max temp, avg freq, CPU usage),
-and temperature colours derived from the CPU's own thermal limit.
+Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
+(read/write MB/s, active time, capacity, temperature), with smooth graphs of the last 30 s – 5 min.
+
+* `cpustat-app` – native Qt 6 window, drawn by hand (no QtCharts/QML/OpenGL). About 3% of *one* core while the window is open and ~0.3% when hidden in the system tray; roughly 12 MB of private memory.
+* `cpustat` – the same idea as a terminal dashboard.
+
+Both read `/sys` and `/proc` directly: no root, no daemon, no database.
 
 ## Install
+
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/esrafilian-amir/cpustat.git
 cd cpustat
 ./install.sh
 ```
-Then run `cpustat`, or launch **CPU Stat** from the app menu and pin it to the taskbar.
 
-## Uninstall
-```bash
-./uninstall.sh
-```
+The installer uses, in this order: a binary next to the script → the latest prebuilt GitHub release → a build from source.
+Runtime library for the prebuilt app: `sudo apt install libqt6widgets6`.
+To build from source: `sudo apt install qt6-base-dev cmake g++` then `./install.sh --build`.
+`./install.sh --autostart` starts the app minimised in the tray at login so history keeps recording.
 
-## Requirements
-- Linux with `/sys` (no extra packages; `lm-sensors` not needed)
-- Press **T** in the dashboard to permanently disable/re-enable Intel Turbo Boost (uses sudo; writes `/etc/tmpfiles.d/cpustat-no-turbo.conf`)
-- Intel CPU temperatures via the `coretemp` driver (AMD `k10temp` not yet supported: temps show N/A)
-- A Unicode-capable terminal
+Then run `cpustat-app` or open **CPU Stat** from the menu and pin it to the taskbar. Uninstall: `./uninstall.sh`.
+
+## Prebuilt releases
+
+GitHub Actions builds the app once a month (1st, 03:00 UTC) and publishes it as the `latest` release
+(`.github/workflows/build.yml`). Run the workflow once from the **Actions** tab to create the first release.
+
+## Notes
+
+* History is kept in memory for 5.5 minutes at 1 s resolution; closing the window hides it to the tray (menu → *Quit* to exit).
+* Turbo Boost can be switched off permanently from the app (button) or terminal (key **T**). It asks for your password via polkit and writes
+  `/etc/tmpfiles.d/cpustat-no-turbo.conf`; switching it back on removes that file.
+* Intel temperatures use the `coretemp` driver; AMD `k10temp` is read as a single package sensor.
+* NVMe temperatures work out of the box. SATA drive temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=CPU Stat
+Comment=Live CPU, memory, network and disk monitor
+Exec=@APP@
+Icon=cpustat
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=cpustat-app

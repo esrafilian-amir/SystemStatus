@@ -62,7 +62,73 @@ el=$(tput el)
 declare -A T R
 prev_tot=0; prev_idle=0
 
+# ---------------- disks ----------------
+DISKS=()
+for b in /sys/block/*; do
+    n=${b##*/}
+    [[ $n == loop* || $n == ram* || $n == zram* || $n == dm-* || $n == sr* || $n == md* ]] && continue
+    DISKS+=("$n")
+done
+declare -A DMODEL DSIZE DUSED DTOT PR PW PT
+for n in "${DISKS[@]}"; do
+    m=$(tr -s ' ' < /sys/block/$n/device/model 2>/dev/null); m=${m%% }; m=${m## }
+    [ -z "$m" ] && m=$(tr -s ' ' < /sys/block/$n/device/device/model 2>/dev/null)
+    DMODEL[$n]="${m:-$n}"
+    read -r sec < /sys/block/$n/size; DSIZE[$n]=$((sec*512))
+done
+
+human_bytes() {   # bytes -> "12.3 MB"
+    local b=$1 u=B d=0
+    if   (( b >= 1099511627776 )); then d=$((b*10/1099511627776)); u=TB
+    elif (( b >= 1073741824 )); then d=$((b*10/1073741824)); u=GB
+    elif (( b >= 1048576 ));    then d=$((b*10/1048576));    u=MB
+    elif (( b >= 1024 ));       then d=$((b*10/1024));       u=KB
+    else d=$((b*10)); fi
+    printf "%d.%d %s" $((d/10)) $((d%10)) $u
+}
+mbps() { printf "%d.%02d" $(( $1 / 1048576 )) $(( ($1 % 1048576) * 100 / 1048576 )); }
+human_size() { human_bytes "$1" | sed 's/ B$/ B/; s/\.0 / /'; }
+
+usedcolor() {   # percent
+    if   (( $1 >= 95 )); then printf '\e[1;38;5;196m'
+    elif (( $1 >= 85 )); then printf '\e[38;5;208m'
+    elif (( $1 >= 70 )); then printf '\e[38;5;220m'
+    else printf '\e[38;5;77m'; fi
+}
+busycolor() {
+    if   (( $1 >= 90 )); then printf '\e[1;38;5;196m'
+    elif (( $1 >= 60 )); then printf '\e[38;5;208m'
+    elif (( $1 >= 30 )); then printf '\e[38;5;220m'
+    else printf '\e[38;5;77m'; fi
+}
+
+refresh_df() {    # capacity used per physical disk, from mounted filesystems
+    local src size used name disk
+    for n in "${DISKS[@]}"; do DUSED[$n]=0; DTOT[$n]=0; done
+    while read -r src size used; do
+        [[ $src == /dev/* ]] || continue
+        name=$(basename "$(readlink -f "$src")")
+        [ -e /sys/class/block/$name ] || continue
+        disk=$(basename "$(dirname "$(readlink -f /sys/class/block/$name)")")
+        [ "$disk" = block ] && disk=$name
+        [ -n "${DTOT[$disk]+x}" ] || continue
+        DUSED[$disk]=$(( ${DUSED[$disk]} + used )); DTOT[$disk]=$(( ${DTOT[$disk]} + size ))
+    done < <(df -B1 --output=source,size,used 2>/dev/null | tail -n +2 | sort -u)
+}
+refresh_df; dfcount=0; prev_t=${EPOCHREALTIME/./}
+
 while true; do
+    now=${EPOCHREALTIME/./}; dt_us=$(( now - prev_t )); (( dt_us < 1 )) && dt_us=1; prev_t=$now
+    dfcount=$((dfcount+1)); (( dfcount >= 10 )) && { refresh_df; dfcount=0; }
+    declare -A RR WR BZ; 
+    for n in "${DISKS[@]}"; do
+        read -r _ _ rs _ _ _ ws _ _ tk _ < /sys/block/$n/stat
+        if [ -n "${PR[$n]}" ]; then
+            RR[$n]=$(( (rs-PR[$n])*512*1000000/dt_us )); WR[$n]=$(( (ws-PW[$n])*512*1000000/dt_us ))
+            bz=$(( (tk-PT[$n])*1000*100/dt_us )); (( bz > 100 )) && bz=100; (( bz < 0 )) && bz=0; BZ[$n]=$bz
+        else RR[$n]=0; WR[$n]=0; BZ[$n]=0; fi
+        PR[$n]=$rs; PW[$n]=$ws; PT[$n]=$tk
+    done
     T=(); R=()
     for d in /sys/class/hwmon/hwmon*; do
         [ "$(<$d/name)" = coretemp ] || continue
@@ -115,9 +181,9 @@ while true; do
             "$avgt" "$maxts" "$avgf" "$usage" "$turbo"
         rule ─
         hdr="${DIM}CPU  TEMP     FREQ${RST}"
-        printf "  ${DIM}%-3s  %-7s  %-8s  %s${RST}" CPU TEMP FREQ "      "
-        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-8s  %s${RST}" CPU TEMP FREQ "      "
-        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-8s${RST}\n" CPU TEMP FREQ
+        printf "  ${DIM}%-3s  %-7s  %-16s${RST}" CPU TEMP "      FREQ      "
+        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-16s${RST}" CPU TEMP "      FREQ      "
+        printf "  ${DIM}│${RST}  ${DIM}%-3s  %-7s  %-16s${RST}\n" CPU TEMP "      FREQ      "
         rule ─
         for ((i=0; i<rows; i++)); do
             printf "  %s" "${CELL[$i]}"
@@ -129,8 +195,32 @@ while true; do
             printf "\n"
         done
         rule ─
+        printf "  ${DIM}%-8s %-18s %-4s %7s  %-13s  %9s  %10s  %-13s${RST}\n" DISK MODEL TYPE SIZE "ACTIVE TIME" "READ MB/s" "WRITE MB/s" "USED"
+        for n in "${DISKS[@]}"; do
+            md=${DMODEL[$n]:0:18}
+            read -r rot < /sys/block/$n/queue/rotational
+            [[ $n == nvme* ]] && ty=NVMe || { [ "$rot" = 1 ] && ty=HDD || ty=SSD; }
+            bz=${BZ[$n]}
+            f=$(( (bz*8+50)/100 )); (( f > 8 )) && f=8
+            printf -v u1 "%${f}s" ""; printf -v u2 "%$((8-f))s" ""
+            bc=$(busycolor $bz)
+            if (( ${DTOT[$n]} > 0 )); then
+                up=$(( ${DUSED[$n]}*100/${DTOT[$n]} ))
+                f=$(( (up*8+50)/100 )); (( f > 8 )) && f=8
+                printf -v v1 "%${f}s" ""; printf -v v2 "%$((8-f))s" ""
+                uc=$(usedcolor $up)
+                ubar="${uc}${v1// /█}${DIM}${v2// /░}${RST} ${uc}$(printf '%3d%%' $up)${RST}"
+            else
+                ubar="${DIM}not mounted${RST}"
+            fi
+            printf "  ${FG}%-8s${RST} ${DIM}%-18s %-4s${RST} %7s  %s%s${DIM}%s${RST} %s%3d%%${RST}  ${CY}%9s${RST}  \e[38;5;213m%10s${RST}  %s\n" \
+                "$n" "$md" "$ty" "$(human_size ${DSIZE[$n]})" \
+                "$bc" "${u1// /█}" "${u2// /░}" "$bc" "$bz" \
+                "$(mbps ${RR[$n]})" "$(mbps ${WR[$n]})" "$ubar"
+        done
+        rule ─
         printf "  \e[38;5;77m●${RST}${DIM} ok <%s   ${RST}\e[38;5;220m●${RST}${DIM} warm ≥%s   ${RST}\e[38;5;208m●${RST}${DIM} hot ≥%s   ${RST}\e[1;38;5;196m●${RST}${DIM} critical ≥%s${RST}" "$(deg $WARM)" "$(deg $WARM)" "$(deg $HOT)" "$(deg $CRIT)"
-        printf "\n  ${DIM}[T] turbo · refresh %ss · Ctrl+C to exit${RST}\n" "$interval"
+        printf "\n  ${DIM}bar = frequency vs max · [T] turbo · refresh %ss · Ctrl+C to exit${RST}\n" "$interval"
     } > "$tmp"
     tput cup 0 0
     head -n $(( $(tput lines) - 1 )) "$tmp" | sed "s/\$/$el/"

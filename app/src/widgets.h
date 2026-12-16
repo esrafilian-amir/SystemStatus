@@ -1,0 +1,419 @@
+// Hand-drawn widgets (QPainter only: no QtCharts / QML / OpenGL) to keep the footprint tiny.
+// Visual style follows GNOME System Monitor's "Resources" page.
+#pragma once
+#include <QDateTime>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QLinearGradient>
+#include <QPainterPath>
+#include <QPolygonF>
+#include <QGridLayout>
+#include <QLabel>
+#include <QResizeEvent>
+#include <QVBoxLayout>
+#include <QToolTip>
+#include <QWidget>
+#include <cmath>
+#include <functional>
+#include <vector>
+
+namespace Col {
+inline QColor window() { return QColor(0x2b, 0x2b, 0x2e); }
+inline QColor plotBg() { return QColor(0x1e, 0x1e, 0x20); }
+inline QColor grid()   { return QColor(0x3a, 0x3a, 0x3e); }
+inline QColor frame()  { return QColor(0x4a, 0x4a, 0x4f); }
+inline QColor text()   { return QColor(0xee, 0xee, 0xf0); }
+inline QColor dim()    { return QColor(0x9a, 0x9a, 0xa2); }
+inline QColor cyan()   { return QColor(0x5e, 0xc8, 0xff); }
+inline QColor blue()   { return QColor(0x35, 0x84, 0xe4); }
+inline QColor orange() { return QColor(0xff, 0x78, 0x00); }
+inline QColor red()    { return QColor(0xe0, 0x1b, 0x24); }
+inline QColor green()  { return QColor(0x33, 0xd1, 0x7a); }
+inline QColor yellow() { return QColor(0xf6, 0xd3, 0x2d); }
+inline QColor pink()   { return QColor(0xff, 0x7a, 0xc6); }
+inline QColor heat(double v, double warm, double hot, double crit) {
+    if (std::isnan(v)) return dim();
+    if (v >= crit) return QColor(0xff, 0x3b, 0x30);
+    if (v >= hot) return QColor(0xff, 0x87, 0x00);
+    if (v >= warm) return yellow();
+    return green();
+}
+inline QColor thread(int i) {
+    QColor c;
+    c.setHsvF(std::fmod(i * 0.6180339887, 1.0), (i % 3 == 0) ? 0.85 : 0.6, (i % 2) ? 0.95 : 0.85);
+    return c;
+}
+}  // namespace Col
+
+inline QString relDur(int s) {
+    if (s < 60) return QString("%1 secs").arg(s);
+    if (s < 3600) return s % 60 == 0 ? QString("%1 min").arg(s / 60) : QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
+    if (s < 86400) return s % 3600 == 0 ? QString("%1 hours").arg(s / 3600) : QString("%1 h %2 min").arg(s / 3600).arg((s % 3600) / 60);
+    return QString("%1 days").arg(s / 86400);
+}
+
+class ChartWidget : public QWidget {
+public:
+    struct Series {
+        QString name;
+        QColor color;
+        bool fill = false;
+        std::vector<float> data;
+    };
+
+    explicit ChartWidget(const QString &unit, QWidget *parent = nullptr) : QWidget(parent), unit_(unit) {
+        setMouseTracking(true);
+        setMinimumHeight(100);
+        setMinimumWidth(150);
+    }
+    void setFixedY(double hi) { fixedHi_ = hi; }
+    void setMinTop(double v) { minTop_ = v; }
+    void setDecimals(int d) { dec_ = d; }
+    void setYFormatter(std::function<QString(double)> f) { fmt_ = std::move(f); }
+
+    void setSeries(std::vector<Series> s, time_t end, int step) {
+        series_ = std::move(s);
+        end_ = end;
+        step_ = step;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const bool compact = width() < 420;
+        const int L = 6, R = compact ? 58 : 64, T = 6, B = 22;
+        plot_ = QRect(L, T, width() - L - R, height() - T - B);
+        if (plot_.width() < 20 || plot_.height() < 20) return;
+        const int W = plot_.width();
+        p.fillRect(plot_, Col::plotBg());
+
+        // decimate every series to one value per column
+        cols_.assign(series_.size(), std::vector<float>(W, NAN));
+        double ymax = fixedHi_ > 0 ? fixedHi_ : minTop_;
+        for (size_t s = 0; s < series_.size(); s++) {
+            const std::vector<float> &d = series_[s].data;
+            const int n = int(d.size());
+            for (int c = 0; c < W && n; c++) {
+                int a = int(int64_t(c) * n / W), b = int(int64_t(c + 1) * n / W);
+                if (b <= a) b = a + 1;
+                if (a >= n) break;
+                b = std::min(b, n);
+                double sum = 0; int k = 0;
+                for (int i = a; i < b; i++) if (!std::isnan(d[i])) { sum += d[i]; k++; }
+                if (k) { cols_[s][c] = float(sum / k); if (fixedHi_ <= 0) ymax = std::max(ymax, sum / k); }
+            }
+        }
+        if (fixedHi_ <= 0) ymax = niceCeil(ymax * 1.08);
+        ymax_ = ymax;
+
+        // grid
+        const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
+        int nt = 6;
+        if (span >= 604800) nt = 7; else if (span == 300 || span == 900) nt = 5;
+        p.setPen(QPen(Col::grid(), 1));
+        for (int i = 1; i < 4; i++) {
+            int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+            p.drawLine(plot_.left(), y, plot_.right(), y);
+        }
+        QFont f = font();
+        f.setPixelSize(compact ? 10 : 11);
+        p.setFont(f);
+        const int every = W < 260 ? 2 : 1;
+        for (int k = 0; k < nt; k++) {
+            int x = plot_.left() + k * (W - 1) / nt;
+            p.setPen(QPen(Col::grid(), 1));
+            if (k > 0) p.drawLine(x, plot_.top(), x, plot_.bottom());
+            if (span && k % every == 0) {
+                p.setPen(Col::dim());
+                p.drawText(QRect(x + 4, plot_.bottom() + 4, 80, 14), Qt::AlignLeft | Qt::AlignVCenter, relDur(span * (nt - k) / nt));
+            }
+        }
+        // y labels on the right (top three lines, as in System Monitor)
+        p.setPen(Col::dim());
+        for (int i = 4; i >= 2; i--) {
+            int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+            p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, yText(ymax * i / 4.0));
+        }
+
+        // series: points every few pixels joined by a Catmull-Rom spline (smooth, like System Monitor)
+        p.setClipRect(plot_.adjusted(0, 0, 1, 1));
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const bool many = series_.size() > 8;
+        const int nSamples = series_.empty() ? 1 : std::max(1, int(series_[0].data.size()));
+        const int sx = many ? std::max(4, W / std::min(nSamples, 120)) : std::max(2, W / std::min(nSamples, 220));
+        const double top = plot_.top(), bottom = plot_.bottom();
+        for (size_t s = 0; s < series_.size(); s++) {
+            std::vector<QPointF> pts;
+            auto flush = [&]() {
+                const int n = int(pts.size());
+                if (n == 1) {
+                    p.setPen(Qt::NoPen);
+                    p.setBrush(series_[s].color);
+                    p.drawEllipse(pts[0], 1.8, 1.8);
+                } else if (n >= 2 && many) {
+                    // cheap smooth line: Catmull-Rom sampled 3x per segment, drawn as one cosmetic polyline
+                    QPolygonF poly;
+                    poly.reserve(n * 3);
+                    for (int i = 0; i < n - 1; i++) {
+                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, n - 1)];
+                        for (int k = 0; k < 3; k++) {
+                            double t = k / 3.0, t2 = t * t, t3 = t2 * t;
+                            double x = 0.5 * ((2 * p1.x()) + (-p0.x() + p2.x()) * t + (2 * p0.x() - 5 * p1.x() + 4 * p2.x() - p3.x()) * t2 + (-p0.x() + 3 * p1.x() - 3 * p2.x() + p3.x()) * t3);
+                            double y = 0.5 * ((2 * p1.y()) + (-p0.y() + p2.y()) * t + (2 * p0.y() - 5 * p1.y() + 4 * p2.y() - p3.y()) * t2 + (-p0.y() + 3 * p1.y() - 3 * p2.y() + p3.y()) * t3);
+                            poly << QPointF(x, std::min(bottom, std::max(top, y)));
+                        }
+                    }
+                    poly << pts.back();
+                    QPen pen(series_[s].color, 1);
+                    pen.setCosmetic(true);
+                    p.setPen(pen);
+                    p.drawPolyline(poly);
+                } else if (n >= 2) {
+                    QPainterPath path;
+                    path.moveTo(pts[0]);
+                    for (int i = 0; i < n - 1; i++) {
+                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, n - 1)];
+                        QPointF c1 = p1 + (p2 - p0) / 6.0, c2 = p2 - (p3 - p1) / 6.0;
+                        c1.setY(std::min(bottom, std::max(top, c1.y())));
+                        c2.setY(std::min(bottom, std::max(top, c2.y())));
+                        path.cubicTo(c1, c2, p2);
+                    }
+                    if (series_[s].fill) {
+                        QPainterPath fp = path;
+                        fp.lineTo(pts.back().x(), bottom);
+                        fp.lineTo(pts.front().x(), bottom);
+                        fp.closeSubpath();
+                        QLinearGradient g(0, top, 0, bottom);
+                        QColor c1 = series_[s].color, c2 = series_[s].color;
+                        c1.setAlpha(110); c2.setAlpha(8);
+                        g.setColorAt(0, c1); g.setColorAt(1, c2);
+                        p.fillPath(fp, g);
+                    }
+                    p.setPen(QPen(series_[s].color, many ? 1.1 : 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawPath(path);
+                }
+                pts.clear();
+            };
+            for (int c = 0; c < W; c += sx) {
+                double sum = 0; int k = 0;
+                for (int j = c; j < std::min(W, c + sx); j++) { float v = cols_[s][j]; if (!std::isnan(v)) { sum += v; k++; } }
+                if (!k) { flush(); continue; }
+                double v = sum / k;
+                double y = bottom - std::min(1.0, std::max(0.0, v / ymax)) * (plot_.height() - 1);
+                pts.emplace_back(plot_.left() + c + sx * 0.5, y);
+            }
+            flush();
+        }
+        p.setClipping(false);
+        p.setRenderHint(QPainter::Antialiasing, false);
+
+        p.setPen(QPen(Col::frame(), 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(plot_.adjusted(0, 0, 0, 0));
+        if (hoverX_ >= plot_.left() && hoverX_ <= plot_.right()) {
+            p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
+            p.drawLine(hoverX_, plot_.top(), hoverX_, plot_.bottom());
+        }
+    }
+
+    void mouseMoveEvent(QMouseEvent *e) override {
+        hoverX_ = int(e->position().x());
+        update();
+        if (series_.empty() || plot_.width() < 20) return;
+        int c = hoverX_ - plot_.left();
+        if (c < 0 || c >= plot_.width() || cols_.size() != series_.size()) { QToolTip::hideText(); return; }
+        const int n = int(series_[0].data.size());
+        time_t t = end_ - time_t(n - 1 - int64_t(c) * n / plot_.width()) * step_;
+        QString tip = QDateTime::fromSecsSinceEpoch(t).toString("ddd dd MMM hh:mm:ss");
+        const size_t maxLines = 12;
+        for (size_t s = 0; s < series_.size() && s < maxLines; s++) {
+            float v = cols_[s][c];
+            tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', dec_).arg(unit_)));
+        }
+        if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
+        QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), tip, this);
+    }
+    void leaveEvent(QEvent *) override { hoverX_ = -1; QToolTip::hideText(); update(); }
+
+private:
+    QString unit_;
+    std::vector<Series> series_;
+    std::vector<std::vector<float>> cols_;
+    std::function<QString(double)> fmt_;
+    time_t end_ = 0;
+    int step_ = 1, dec_ = 1, hoverX_ = -1;
+    double fixedHi_ = 0, minTop_ = 1, ymax_ = 1;
+    QRect plot_;
+
+    QString yText(double v) const {
+        if (fmt_) return fmt_(v);
+        return QString::number(v, 'f', v >= 10 ? 0 : 1) + " " + unit_;
+    }
+    static double niceCeil(double v) {
+        if (v <= 0) return 1;
+        double e = std::pow(10.0, std::floor(std::log10(v)));
+        for (double m : {1.0, 2.0, 2.5, 5.0, 10.0}) if (m * e >= v) return m * e;
+        return 10 * e;
+    }
+};
+
+// System Monitor style CPU legend: colour swatch, name, usage, plus temperature and frequency.
+class CpuLegend : public QWidget {
+public:
+    explicit CpuLegend(QWidget *parent = nullptr) : QWidget(parent) {}
+    void setData(std::vector<float> use, std::vector<float> temp, std::vector<float> freq, double warm, double hot, double crit) {
+        bool sizeChanged = use.size() != use_.size();
+        use_ = std::move(use); temp_ = std::move(temp); freq_ = std::move(freq);
+        warm_ = warm; hot_ = hot; crit_ = crit;
+        if (sizeChanged) updateGeometry();
+        update();
+    }
+    QSize sizeHint() const override { return QSize(800, rowsFor(width() > 0 ? width() : 1100) * kRow + 4); }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int w) const override { return rowsFor(w) * kRow + 4; }
+    void resizeEvent(QResizeEvent *) override { updateGeometry(); }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const int n = int(use_.size());
+        if (!n) return;
+        const int cols = colsFor(width()), rows = rowsFor(width());
+        const int cw = width() / cols;
+        QFont f = font();
+        f.setPixelSize(13);
+        p.setFont(f);
+        for (int i = 0; i < n; i++) {
+            const int cx = (i / rows) * cw, y = (i % rows) * kRow + 2;
+            p.fillRect(QRect(cx + 2, y + 3, 34, 14), Col::thread(i));
+            p.setPen(Col::text());
+            p.drawText(QRect(cx + 44, y, 58, kRow), Qt::AlignLeft | Qt::AlignVCenter, QString("CPU%1").arg(i));
+            p.drawText(QRect(cx + 100, y, 56, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(use_[i], 'f', 1) + "%");
+            p.setPen(Col::heat(temp_[i], warm_, hot_, crit_));
+            p.drawText(QRect(cx + 160, y, 38, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(temp_[i]) ? QString("–") : QString::number(temp_[i], 'f', 0) + "°");
+            p.setPen(Col::dim());
+            p.drawText(QRect(cx + 204, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i], 'f', 0) + " MHz");
+        }
+    }
+
+private:
+    static constexpr int kRow = 22;
+    std::vector<float> use_, temp_, freq_;
+    double warm_ = 66, hot_ = 80, crit_ = 89;
+    static int colsFor(int w) { return std::max(1, w / 290); }
+    int rowsFor(int w) const { return std::max(1, (int(use_.size()) + colsFor(w) - 1) / colsFor(w)); }
+};
+
+// Capacity bar with percentage inside.
+class UsageBar : public QWidget {
+public:
+    explicit UsageBar(QWidget *parent = nullptr) : QWidget(parent) { setFixedHeight(16); }
+    void setValue(double frac, const QString &label) {
+        if (frac == frac_ && label == label_) return;
+        frac_ = frac; label_ = label;
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QRectF r = rect().adjusted(0.5, 0.5, -0.5, -0.5);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Col::plotBg());
+        p.drawRoundedRect(r, 4, 4);
+        if (frac_ >= 0) {
+            QColor c = frac_ >= 0.95 ? QColor(0xff, 0x3b, 0x30) : frac_ >= 0.85 ? QColor(0xff, 0x87, 0x00) : frac_ >= 0.70 ? Col::yellow() : Col::green();
+            p.setBrush(c);
+            p.drawRoundedRect(QRectF(r.left(), r.top(), std::max(8.0, r.width() * frac_), r.height()), 4, 4);
+        }
+        QFont f = font();
+        f.setPixelSize(10);
+        f.setBold(true);
+        p.setFont(f);
+        p.setPen(frac_ > 0.45 ? QColor(0x10, 0x12, 0x16) : (frac_ >= 0 ? Col::text() : Col::dim()));
+        p.drawText(r.adjusted(6, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, label_);
+    }
+private:
+    double frac_ = -2;
+    QString label_;
+};
+
+// Small arrow / dot icons used next to the statistics (like System Monitor).
+class IconWidget : public QWidget {
+public:
+    enum Kind { Down, Up, Dot };
+    IconWidget(Kind k, QColor c, QWidget *parent = nullptr) : QWidget(parent), kind_(k), col_(c) { setFixedSize(40, 40); }
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(col_);
+        if (kind_ == Dot) { p.drawEllipse(QPointF(20, 20), 7, 7); return; }
+        QPolygonF a;
+        if (kind_ == Down) a << QPointF(12, 4) << QPointF(28, 4) << QPointF(28, 18) << QPointF(36, 18) << QPointF(20, 36) << QPointF(4, 18) << QPointF(12, 18);
+        else a << QPointF(12, 36) << QPointF(28, 36) << QPointF(28, 22) << QPointF(36, 22) << QPointF(20, 4) << QPointF(4, 22) << QPointF(12, 22);
+        p.drawPolygon(a);
+    }
+private:
+    Kind kind_;
+    QColor col_;
+};
+
+// Grid whose column count follows the available width (cells wrap horizontally and stack vertically).
+class ReflowGrid : public QWidget {
+public:
+    explicit ReflowGrid(int minCellWidth, QWidget *parent = nullptr) : QWidget(parent), minW_(minCellWidth) {
+        grid_ = new QGridLayout(this);
+        grid_->setContentsMargins(0, 0, 0, 0);
+        grid_->setHorizontalSpacing(12);
+        grid_->setVerticalSpacing(12);
+    }
+    void addCell(QWidget *w) { cells_.push_back(w); relayout(std::max(1, cols_)); }
+protected:
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        int c = std::max(1, (width() + 12) / (minW_ + 12));
+        if (c != cols_) relayout(c);
+    }
+private:
+    int minW_, cols_ = 0;
+    QGridLayout *grid_;
+    std::vector<QWidget *> cells_;
+    void relayout(int cols) {
+        for (int i = 0; i < grid_->columnCount(); i++) grid_->setColumnStretch(i, 0);
+        while (grid_->count()) delete grid_->takeAt(0);
+        cols_ = cols;
+        for (size_t i = 0; i < cells_.size(); i++) grid_->addWidget(cells_[i], int(i) / cols, int(i) % cols, Qt::AlignTop);
+        for (int i = 0; i < cols; i++) grid_->setColumnStretch(i, 1);
+        grid_->setRowStretch(int(cells_.size() + cols - 1) / cols, 1);
+        updateGeometry();
+    }
+};
+
+// Small captioned plot: title above, value text below.
+class PlotCell : public QWidget {
+public:
+    PlotCell(const QString &title, ChartWidget *chart, QWidget *parent = nullptr) : QWidget(parent), chart_(chart) {
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(3);
+        auto *t = new QLabel(title);
+        t->setStyleSheet("font-weight:600;color:#c8c8d0;");
+        v->addWidget(t);
+        chart->setMinimumHeight(104);
+        chart->setMaximumHeight(130);
+        v->addWidget(chart);
+        value_ = new QLabel;
+        value_->setTextFormat(Qt::RichText);
+        value_->setStyleSheet("font-size:12px;");
+        v->addWidget(value_);
+    }
+    ChartWidget *chart() { return chart_; }
+    void setText(const QString &t) { value_->setText(t); }
+private:
+    ChartWidget *chart_;
+    QLabel *value_;
+};

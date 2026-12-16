@@ -59,6 +59,7 @@ public:
         QColor color;
         bool fill = false;
         std::vector<float> data;
+        bool secondary = false;   // plotted against its own fixed 0-100 % axis on the right
     };
 
     explicit ChartWidget(const QString &unit, QWidget *parent = nullptr) : QWidget(parent), unit_(unit) {
@@ -82,7 +83,9 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         const bool compact = width() < 420;
-        const int L = 6, R = compact ? 58 : 64, T = 6, B = 22;
+        bool sec = false;
+        for (const Series &s : series_) sec = sec || s.secondary;
+        const int L = sec ? (compact ? 56 : 62) : 6, R = compact ? 50 : 64, T = 6, B = 22;
         plot_ = QRect(L, T, width() - L - R, height() - T - B);
         if (plot_.width() < 20 || plot_.height() < 20) return;
         const int W = plot_.width();
@@ -101,7 +104,7 @@ protected:
                 b = std::min(b, n);
                 double sum = 0; int k = 0;
                 for (int i = a; i < b; i++) if (!std::isnan(d[i])) { sum += d[i]; k++; }
-                if (k) { cols_[s][c] = float(sum / k); if (fixedHi_ <= 0) ymax = std::max(ymax, sum / k); }
+                if (k) { cols_[s][c] = float(sum / k); if (fixedHi_ <= 0 && !series_[s].secondary) ymax = std::max(ymax, sum / k); }
             }
         }
         if (fixedHi_ <= 0) ymax = niceCeil(ymax * 1.08);
@@ -129,11 +132,17 @@ protected:
                 p.drawText(QRect(x + 4, plot_.bottom() + 4, 80, 14), Qt::AlignLeft | Qt::AlignVCenter, relDur(span * (nt - k) / nt));
             }
         }
-        // y labels on the right (top three lines, as in System Monitor)
-        p.setPen(Col::dim());
+        // y labels: right side normally; with a second axis the primary goes left and the secondary (green) right
         for (int i = 4; i >= 2; i--) {
             int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
-            p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, yText(ymax * i / 4.0));
+            p.setPen(Col::dim());
+            if (sec) {
+                p.drawText(QRect(0, y - 8, L - 5, 16), Qt::AlignRight | Qt::AlignVCenter, yText(ymax * i / 4.0));
+                p.setPen(Col::green());
+                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, QString::number(25 * i) + " %");
+            } else {
+                p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, yText(ymax * i / 4.0));
+            }
         }
 
         // series: points every few pixels joined by a Catmull-Rom spline (smooth, like System Monitor)
@@ -201,7 +210,7 @@ protected:
                 for (int j = c; j < std::min(W, c + sx); j++) { float v = cols_[s][j]; if (!std::isnan(v)) { sum += v; k++; } }
                 if (!k) { flush(); continue; }
                 double v = sum / k;
-                double y = bottom - std::min(1.0, std::max(0.0, v / ymax)) * (plot_.height() - 1);
+                double y = bottom - std::min(1.0, std::max(0.0, v / (series_[s].secondary ? 100.0 : ymax))) * (plot_.height() - 1);
                 pts.emplace_back(plot_.left() + c + sx * 0.5, y);
             }
             flush();
@@ -230,7 +239,7 @@ protected:
         const size_t maxLines = 12;
         for (size_t s = 0; s < series_.size() && s < maxLines; s++) {
             float v = cols_[s][c];
-            tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', dec_).arg(unit_)));
+            tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (series_[s].secondary ? QString("%1 %").arg(v, 0, 'f', 0) : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', dec_).arg(unit_))));
         }
         if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
         QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), tip, this);
@@ -400,9 +409,11 @@ public:
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(3);
-        auto *t = new QLabel(title);
-        t->setStyleSheet("font-weight:600;color:#c8c8d0;");
-        v->addWidget(t);
+        if (!title.isEmpty()) {
+            auto *t = new QLabel(title);
+            t->setStyleSheet("font-weight:600;color:#c8c8d0;");
+            v->addWidget(t);
+        }
         chart->setMinimumHeight(104);
         chart->setMaximumHeight(130);
         v->addWidget(chart);

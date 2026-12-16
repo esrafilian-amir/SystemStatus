@@ -128,56 +128,45 @@ public:
     DiskBlock(const DiskState &d, int idx) : idx_(idx) {
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
-        v->setSpacing(5);
-        auto *top = new QHBoxLayout;
-        auto *title = new QLabel(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 · %3 · %4</span>")
-                                     .arg(QString::fromStdString(d.name), QString::fromStdString(d.model).toHtmlEscaped(),
-                                          QString::fromStdString(d.type), humanSize10(d.sizeBytes)));
-        top->addWidget(title);
-        top->addStretch();
-        temp_ = new QLabel;
-        temp_->setTextFormat(Qt::RichText);
-        top->addWidget(temp_);
-        v->addLayout(top);
-        bar_ = new UsageBar;
-        v->addWidget(bar_);
-
-        auto *thr = new ChartWidget("MB/s");
-        thr->setMinTop(0.25);
-        thr->setYFormatter([](double x) { return humanRate(x); });
-        auto *act = new ChartWidget("%");
-        act->setFixedY(100);
-        thrCell_ = new PlotCell("Read and write", thr);
-        actCell_ = new PlotCell("Active time", act);
-        auto *ch = new QHBoxLayout;
-        ch->setSpacing(10);
-        ch->addWidget(thrCell_);
-        ch->addWidget(actCell_);
-        v->addLayout(ch);
+        v->setSpacing(4);
+        head_ = QString("<b>%1</b> <span style='color:#9a9aa2'>%2 · %3</span>")
+                    .arg(QString::fromStdString(d.name), QString::fromStdString(d.type), humanSize10(d.sizeBytes));
+        sub_ = QString("<span style='color:#9a9aa2;font-size:11px'>%1</span>").arg(QString::fromStdString(d.model).toHtmlEscaped());
+        title_ = new QLabel;
+        title_->setTextFormat(Qt::RichText);
+        title_->setMinimumWidth(0);
+        title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        v->addWidget(title_);
+        auto *c = new ChartWidget("MB/s");
+        c->setMinTop(0.25);
+        c->setYFormatter([](double x) { return humanRate(x); });
+        cell_ = new PlotCell("", c);
+        v->addWidget(cell_);
     }
     int idx() const { return idx_; }
-    ChartWidget *thr() { return thrCell_->chart(); }
-    ChartWidget *act() { return actCell_->chart(); }
+    ChartWidget *chart() { return cell_->chart(); }
 
     void updateText(const DiskState &d) {
-        if (d.totalBytes) {
-            double f = d.usedFrac();
-            bar_->setValue(f, QString("%1% used · %2 of %3").arg(int(f * 100 + 0.5)).arg(humanBytes(d.usedBytes), humanBytes(d.totalBytes)));
-        } else {
-            bar_->setValue(-1, "not mounted");
-        }
-        temp_->setText(std::isnan(d.tempC) ? QString() : QString("<span style='color:#9a9aa2'>Temp</span> %1 °C").arg(d.tempC, 0, 'f', 0));
-        thrCell_->setText(QString("<span style='color:#3584e4'>▼ Read</span> %1 &nbsp; <span style='color:#ff7800'>▲ Write</span> %2<br>"
-                                  "<span style='color:#9a9aa2'>Total %3 read · %4 written</span>")
-                              .arg(humanRate(d.readMBs), humanRate(d.writeMBs), humanBytes(d.totalRead), humanBytes(d.totalWritten)));
-        actCell_->setText(QString("<span style='color:#5ec8ff'>●</span> Active %1 %<br>&nbsp;").arg(d.busy, 0, 'f', 0));
+        QString temp = std::isnan(d.tempC) ? QString() : QString(" &nbsp;<span style='color:#eeeef0'>%1 °C</span>").arg(d.tempC, 0, 'f', 0);
+        title_->setText(head_ + temp + "<br>" + sub_);
+        QString cap;
+        if (d.totalBytes)
+            cap = QString("Capacity %1 · Used %2 (%3 %)").arg(humanBytes(d.totalBytes), humanBytes(d.usedBytes)).arg(d.usedFrac() * 100, 0, 'f', 0);
+        else
+            cap = "Capacity: not mounted";
+        cell_->setText(QString("<span style='color:#3584e4'>▼ Read</span> %1 &nbsp; <span style='color:#ff7800'>▲ Write</span> %2<br>"
+                               "<span style='color:#33d17a'>● Active time</span> %3 % &nbsp;·&nbsp; Response %4 ms<br>"
+                               "%5<br>"
+                               "<span style='color:#9a9aa2'>Total %6 read · %7 written</span>")
+                           .arg(humanRate(d.readMBs), humanRate(d.writeMBs)).arg(d.busy, 0, 'f', 0).arg(d.respMs, 0, 'f', 1).arg(cap)
+                           .arg(humanBytes(d.totalRead), humanBytes(d.totalWritten)));
     }
 
 private:
     int idx_;
-    QLabel *temp_;
-    UsageBar *bar_;
-    PlotCell *thrCell_, *actCell_;
+    QString head_, sub_;
+    QLabel *title_;
+    PlotCell *cell_;
 };
 
 class MainWindow : public QMainWindow {
@@ -335,8 +324,9 @@ public:
             const DiskState &d = s_.disks[b->idx()];
             int m = Sampler::kBaseMetrics + 4 * b->idx();
             b->updateText(d);
-            b->act()->setSeries({{"Active time", Col::cyan(), true, fetch(m)}}, now, step);
-            b->thr()->setSeries({{"Reading", Col::blue(), false, fetch(m + 1)}, {"Writing", Col::orange(), false, fetch(m + 2)}}, now, step);
+            b->chart()->setSeries({{"Reading", Col::blue(), false, fetch(m + 1)},
+                                   {"Writing", Col::orange(), false, fetch(m + 2)},
+                                   {"Active time", Col::green(), false, fetch(m), true}}, now, step);
         }
     }
 
@@ -411,7 +401,7 @@ private:
     }
 
     QWidget *buildDisks() {
-        auto *g = new ReflowGrid(540);
+        auto *g = new ReflowGrid(270);
         for (size_t i = 0; i < s_.disks.size(); i++) {
             auto *b = new DiskBlock(s_.disks[i], int(i));
             blocks_.push_back(b);

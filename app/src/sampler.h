@@ -109,7 +109,8 @@ struct DiskState {
     SysFile stat, tempF;
     uint64_t pr = 0, pw = 0, pt = 0;
     bool primed = false;
-    double readMBs = 0, writeMBs = 0, busy = 0, tempC = NAN;
+    double readMBs = 0, writeMBs = 0, busy = 0, tempC = NAN, respMs = 0;
+    uint64_t pRio = 0, pRms = 0, pWio = 0, pWms = 0;
     uint64_t usedBytes = 0, totalBytes = 0, totalRead = 0, totalWritten = 0;
     std::vector<std::string> mounts;
     double usedFrac() const { return totalBytes ? double(usedBytes) / double(totalBytes) : -1.0; }
@@ -433,7 +434,11 @@ private:
                 d.readMBs = double(rs - d.pr) * 512.0 / 1048576.0 / dt;
                 d.writeMBs = double(ws - d.pw) * 512.0 / 1048576.0 / dt;
                 d.busy = std::min(100.0, std::max(0.0, double(tk - d.pt) / (dt * 10.0)));
+                // average response time = (ms spent reading + writing) / (reads + writes completed), as in Task Manager
+                uint64_t ios = (a[0] - d.pRio) + (a[4] - d.pWio), ms = (a[3] - d.pRms) + (a[7] - d.pWms);
+                d.respMs = ios ? double(ms) / double(ios) : 0.0;
             }
+            d.pRio = a[0]; d.pRms = a[3]; d.pWio = a[4]; d.pWms = a[7];
             d.pr = rs; d.pw = ws; d.pt = tk; d.primed = true;
             d.totalRead = rs * 512ULL; d.totalWritten = ws * 512ULL;
             if (d.tempF.ok()) {

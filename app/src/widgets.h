@@ -104,7 +104,8 @@ public:
         if (dirty_ || shift_P_ <= 0) return;
         const int off = scrollOffset();
         // repaint only when the plot has moved a visible amount: >= 1 px for slow plots, but at most ~15 repaints/s for fast ones
-        const int minStep = std::max(1, shift_P_ / 15);
+        static const int fps = [] { const char *e = getenv("CPUSTAT_FPS"); int v = e ? atoi(e) : 15; return v >= 2 && v <= 60 ? v : 15; }();
+        const int minStep = std::max(1, shift_P_ / fps);
         if (std::abs(off - lastOff_) >= minStep) update(plot_);
     }
 
@@ -127,25 +128,9 @@ bool rerendered = false;
         lastOff_ = off;
 
         const bool scrollOnly = !decor_.isNull() && !rerendered && plot_.contains(ev->rect());   // a scroll step: margins are unchanged
-        if (!scrollOnly) p.drawPixmap(0, 0, decor_);   // pre-rendered window background and labels
-        p.drawPixmap(plot_.topLeft(), content_, QRect(off, 0, W, plot_.height()));
-        {   // static grid, drawn over the scrolling plot so that only the lines appear to move
-            QColor g = Col::grid();
-            g.setAlpha(150);
-            p.setPen(QPen(g, 1));
-            for (int i = 1; i < 4; i++) {
-                int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
-                p.drawLine(plot_.left(), y, plot_.right(), y);
-            }
-            const int span0 = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
-            int nt0 = 6;
-            if (span0 >= 604800) nt0 = 7; else if (span0 == 300 || span0 == 900) nt0 = 5;
-            for (int k = 1; k < nt0; k++) {
-                int x = plot_.left() + k * (W - 1) / nt0;
-                p.drawLine(x, plot_.top(), x, plot_.bottom());
-            }
-        }
-
+        if (scrollOnly) p.drawPixmap(plot_.topLeft(), decor_, plot_);   // static background + grid of the plot area
+        else p.drawPixmap(0, 0, decor_);                                // everything (also labels and axes)
+        p.drawPixmap(plot_.topLeft(), content_, QRect(off, 0, W, plot_.height()));   // the plotted lines, on top of the grid
         p.setPen(QPen(Col::frame(), 1));
         p.setBrush(Qt::NoBrush);
         p.drawRect(plot_);
@@ -165,7 +150,7 @@ bool rerendered = false;
         contentSize_ = plot_.size();
         contentDark_ = Col::g_dark;
         content_ = QPixmap(Wp, H);
-        content_.fill(Col::plotBg());     // opaque: one plain copy per frame. The grid is drawn over it at fixed positions.
+        content_.fill(Qt::transparent);   // only the lines scroll; background and grid live in the static decor layer, underneath
         QPainter p(&content_);
         const QRect rc(0, 0, Wp, H);
 
@@ -278,12 +263,22 @@ bool rerendered = false;
         decor_ = QPixmap(size());
         QPainter p(&decor_);
         p.fillRect(rect(), Col::window());
+        p.fillRect(plot_, Col::plotBg());
         const int W = plot_.width();
         const double ymax = ymax_;
         // time labels (fixed, relative to now) and y labels
         const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
         int nt = 6;
         if (span >= 604800) nt = 7; else if (span == 300 || span == 900) nt = 5;
+        p.setPen(QPen(Col::grid(), 1));   // static grid: it never moves, only the plotted lines do
+        for (int i = 1; i < 4; i++) {
+            int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
+            p.drawLine(plot_.left(), y, plot_.right(), y);
+        }
+        for (int k = 1; k < nt; k++) {
+            int x = plot_.left() + k * (W - 1) / nt;
+            p.drawLine(x, plot_.top(), x, plot_.bottom());
+        }
         QFont f = font();
         f.setPixelSize(compact ? 10 : 11);
         p.setFont(f);

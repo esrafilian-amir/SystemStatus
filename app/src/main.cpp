@@ -273,7 +273,7 @@ public:
         // smooth scrolling: ~30 Hz ticker that only slides the pre-rendered plots (and only visible ones, only while shown)
         charts_ = findChildren<ChartWidget *>();
         auto *smooth = new QTimer(this);
-        smooth->setInterval(45);
+        smooth->setInterval(30);
         connect(smooth, &QTimer::timeout, this, [this] {
             if (!shouldDraw() || !(isActiveWindow() || forceVis_)) return;   // animate only while the window is in use
             for (ChartWidget *c : charts_) if (vis(c)) c->tickScroll();

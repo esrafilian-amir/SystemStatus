@@ -1,4 +1,4 @@
-# System Status (cpustat)
+# System Status
 
 ![System Status: live CPU, memory, network and disk graphs (dark theme, 96-thread machine)](docs/screenshot.png)
 

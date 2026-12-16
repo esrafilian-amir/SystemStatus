@@ -247,7 +247,7 @@ public:
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
             b->setObjectName("range");
-            if (i == 0) b->setChecked(true);
+            if (i == 1) b->setChecked(true);
             grp->addButton(b, secs[i]);
             head->addWidget(b);
         }
@@ -424,7 +424,7 @@ private:
     UsageRing &ring_;
     QScrollArea *scroll_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
-    int range_ = 30;
+    int range_ = 60;
     int cpuMetric_ = getenv("CPUSTAT_METRIC") ? atoi(getenv("CPUSTAT_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;

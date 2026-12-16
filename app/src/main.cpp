@@ -173,26 +173,6 @@ static QString humanSize10(uint64_t b) {  // decimal, like the drive label
     return QString("%1 %2").arg(v, 0, 'f', i >= 3 ? 1 : 0).arg(u[i]);
 }
 
-// icon + two-column text, e.g. "Reading  0 bytes/s / Total Read  4.9 GiB"
-static QWidget *makeStat(QWidget *icon, QLabel *&label, int minWidth = 230) {
-    auto *w = new QWidget;
-    auto *l = new QHBoxLayout(w);
-    l->setContentsMargins(0, 0, 0, 0);
-    l->setSpacing(8);
-    label = new QLabel;
-    label->setTextFormat(Qt::RichText);
-    label->setMinimumWidth(minWidth);
-    l->addWidget(icon);
-    l->addWidget(label);
-    l->addStretch();
-    return w;
-}
-static QString rows2(const QString &k1, const QString &v1, const QString &k2 = QString(), const QString &v2 = QString()) {
-    QString t = QString("<table cellspacing='0' cellpadding='1'><tr><td>%1</td><td align='right' style='padding-left:14px'>%2</td></tr>").arg(k1, v1);
-    if (!k2.isEmpty()) t += QString("<tr><td>%1</td><td align='right' style='padding-left:14px'>%2</td></tr>").arg(k2, v2);
-    return t + "</table>";
-}
-
 class Section : public QWidget {
 public:
     Section(const QString &title, QWidget *content) {
@@ -320,7 +300,9 @@ public:
         setCentralWidget(central);
 
         // smooth scrolling: ~30 Hz ticker that only slides the pre-rendered plots (and only visible ones, only while shown)
-        charts_ = findChildren<ChartWidget *>();
+        // the plots to animate. (Not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget.)
+        charts_ = {cCpu_, cTemp_, cFreq_, cMem_, cNet_};
+        for (DiskBlock *b : blocks_) charts_.push_back(b->chart());
         auto *smooth = new QTimer(this);
         smooth->setTimerType(Qt::PreciseTimer);   // the default coarse timer jitters by up to 5%, which shows as stutter
         smooth->setInterval(16);
@@ -328,7 +310,7 @@ public:
             if (!shouldDraw() || !(isActiveWindow() || forceVis_)) return;   // animate only while the window is in use
             for (ChartWidget *c : charts_) if (vis(c)) c->tickScroll();
         });
-        if (!getenv("CPUSTAT_NOSMOOTH")) smooth->start();   // (env: for measuring the cost of scrolling)
+        smooth->start();
 
         if (QSystemTrayIcon::isSystemTrayAvailable()) {
             tray_ = new QSystemTrayIcon(makeIcon(), this);
@@ -366,9 +348,8 @@ public:
         if (!shouldDraw()) return;
         const double warm = s_.tmaxC * 0.70, hot = s_.tmaxC * 0.85, crit = s_.tmaxC * 0.95;
         const time_t now = time(nullptr);
-        const int tier = History::tierFor(range_);
         const int step = History::bucketFor(range_);           // seconds per plotted point
-        auto fetch = [&](int m) { std::vector<float> v; h_.fetch(tier, m, now, range_, v); return v; };
+        auto fetch = [&](int m) { std::vector<float> v; h_.fetch(m, now, range_, v); return v; };
 
         updateTurboButton();
 

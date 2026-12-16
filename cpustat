@@ -90,7 +90,7 @@ human_bytes() {   # bytes -> "12.3 MB"
     printf "%d.%d %s" $((d/10)) $((d%10)) $u
 }
 mbps() { printf "%d.%02d" $(( $1 / 1048576 )) $(( ($1 % 1048576) * 100 / 1048576 )); }
-human_size() { human_bytes "$1" | sed 's/ B$/ B/; s/\.0 / /'; }
+human_size() { human_bytes "$1" | sed 's/\.0 / /'; }
 
 usedcolor() {   # percent
     if   (( $1 >= 95 )); then printf '\e[1;38;5;196m'

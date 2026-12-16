@@ -1,9 +1,9 @@
 # System Status (cpustat)
 
 Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
-(read/write MB/s, active time, capacity, temperature), with smooth graphs of the last 30 s – 5 min.
+(read/write MB/s, active time, capacity, temperature), with smooth, scrolling graphs of the last 30 s – 1 hour.
 
-* `cpustat-app` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). About 3% of *one* core while the window is open and ~0.3% when hidden in the system tray; roughly 12 MB of private memory.
+* `cpustat-app` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). Light on resources: about 18 MB of private memory (including a full hour of history for 96 threads), no leaks (checked with the address/leak/undefined-behaviour sanitizers), ~0.4% of one core when hidden in the system tray, and roughly 10–15% of one core while the window is open and animating on a 96-thread machine (less on smaller CPUs).
 * `cpustat` – the same idea as a terminal dashboard.
 
 Both read `/sys` and `/proc` directly: no root, no daemon, no database.
@@ -30,8 +30,18 @@ GitHub Actions builds the app once a month (1st, 03:00 UTC) and publishes it as 
 
 ## Notes
 
-* History is kept in memory for 5.5 minutes at 1 s resolution; closing the window hides it to the tray (menu → *Quit* to exit).
+* History is kept in memory for the last hour at 1 s resolution (long ranges show the mean per 5 s / 10 s); it is not saved to disk. Closing the window hides it to the tray (menu → *Quit* to exit), so history keeps recording.
 * Turbo Boost can be switched off permanently from the app (button) or terminal (key **T**). It asks for your password via polkit and writes
   `/etc/tmpfiles.d/cpustat-no-turbo.conf`; switching it back on removes that file.
 * Intel temperatures use the `coretemp` driver; AMD `k10temp` is read as a single package sensor.
 * NVMe temperatures work out of the box. SATA drive temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
+
+## Tuning and testing (environment variables)
+
+| Variable | Effect |
+|---|---|
+| `CPUSTAT_FPS` | Animation frame rate of the scrolling plots (default 30; lower it to save CPU) |
+| `CPUSTAT_DELAY_MS` | Display buffer in milliseconds (default 500): the plots run this far behind real time so late samples never leave a gap |
+| `CPUSTAT_THEME` | `light` or `dark`: override the desktop theme |
+| `CPUSTAT_RANGE`, `CPUSTAT_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600) or top plot (0 usage, 1 temperature, 2 frequency) |
+| `CPUSTAT_SHOT=/path/prefix` | Save screenshots after 20 s and quit (used for testing; runs next to a normal instance) |

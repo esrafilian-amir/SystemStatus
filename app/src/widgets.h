@@ -3,7 +3,6 @@
 #pragma once
 #include <QDateTime>
 #include <QMouseEvent>
-#include <QElapsedTimer>
 #include <QPainter>
 #include <QLinearGradient>
 #include <QPainterPath>
@@ -94,7 +93,6 @@ public:
         end_ = end;
         step_ = step;
         dirty_ = true;
-        age_.restart();
         update();
     }
 
@@ -121,7 +119,6 @@ protected:
         const int W = plot_.width();
 bool rerendered = false;
         if (dirty_ || content_.isNull() || contentSize_ != plot_.size() || contentDark_ != Col::g_dark || decor_.size() != size()) { renderContent(sec, L, R, compact); rerendered = true; }
-        const double ymax = ymax_;
 
         // the plot itself: a window onto the pre-rendered content, slid sideways by the time since the last sample
         const int off = scrollOffset();
@@ -155,25 +152,11 @@ bool rerendered = false;
         p.translate(shift_P_, 0);                  // the drawing area starts one spacing in
         const QRect rc(0, 0, Wp, H);
 
-        // decimate every series to one value per column
-        cols_.assign(series_.size(), std::vector<float>(Wp, NAN));
+        // y scale from the raw samples
         double ymax = fixedHi_ > 0 ? fixedHi_ : minTop_;
         if (fixedHi_ <= 0)
             for (const Series &sr : series_)
                 if (!sr.secondary) for (float v : sr.data) if (!std::isnan(v)) ymax = std::max(ymax, double(v));
-        for (size_t s = 0; s < series_.size(); s++) {
-            const std::vector<float> &d = series_[s].data;
-            const int nn = int(d.size());
-            for (int c = 0; c < Wp && nn; c++) {
-                int a = int(int64_t(c) * nn / Wp), b = int(int64_t(c + 1) * nn / Wp);
-                if (b <= a) b = a + 1;
-                if (a >= nn) break;
-                b = std::min(b, nn);
-                double sum = 0; int k = 0;
-                for (int i = a; i < b; i++) if (!std::isnan(d[i])) { sum += d[i]; k++; }
-                if (k) cols_[s][c] = float(sum / k);
-            }
-        }
         if (fixedHi_ <= 0) {
             if (loY_ > 0) {   // axis from loY_ to a top that makes the four grid steps round numbers (e.g. 25 / 45 / 65 / 85 / 105)
                 const double raw = (std::max(ymax * 1.04, loY_ + 4) - loY_) / 4;
@@ -198,7 +181,6 @@ bool rerendered = false;
         p.setClipRect(rc.adjusted(0, 0, 1, 1));
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool many = series_.size() > 8;
-        const int nSamples = series_.empty() ? 1 : std::max(1, int(series_[0].data.size()));
         const double top = rc.top(), bottom = rc.bottom();
         for (size_t s = 0; s < series_.size(); s++) {
             std::vector<QPointF> pts;
@@ -363,17 +345,17 @@ bool rerendered = false;
         hoverX_ = int(e->position().x());
         update();
         if (series_.empty() || plot_.width() < 20) return;
-        int c = hoverX_ - plot_.left();
-        if (c < 0 || c >= plot_.width() || cols_.size() != series_.size()) { QToolTip::hideText(); return; }
         const int n = int(series_[0].data.size());
-        c += lastOff_;
-        const int Wp = int(cols_[0].size());
-        if (c >= Wp) c = Wp - 1;
-        time_t t = end_ - time_t(n - 1 - int64_t(c) * n / Wp) * step_;
+        int c = hoverX_ - plot_.left();
+        if (c < 0 || c >= plot_.width() || n < 1) { QToolTip::hideText(); return; }
+        // pixel -> sample: sample i is drawn at (i + 1) * spacing in the content, which starts shift_P_ before the plot
+        const double spacing = double(plot_.width() + shift_P_) / n;
+        const int idx = std::min(n - 1, std::max(0, int(std::lround((c + lastOff_ - shift_P_) / spacing)) - 1));
+        const time_t t = time_t((end_ / std::max(1, step_)) - (n - 1 - idx)) * std::max(1, step_);
         QString tip = QDateTime::fromSecsSinceEpoch(t).toString("ddd dd MMM hh:mm:ss");
         const size_t maxLines = 12;
         for (size_t s = 0; s < series_.size() && s < maxLines; s++) {
-            float v = cols_[s][c];
+            const float v = idx < int(series_[s].data.size()) ? series_[s].data[idx] : float(NAN);
             tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (series_[s].secondary ? QString("%1 %").arg(v, 0, 'f', 0) : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', dec_).arg(unit_))));
         }
         if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
@@ -384,7 +366,6 @@ bool rerendered = false;
 private:
     QString unit_;
     std::vector<Series> series_;
-    std::vector<std::vector<float>> cols_;
     std::function<QString(double)> fmt_;
     time_t end_ = 0;
     int step_ = 1, dec_ = 1, hoverX_ = -1;
@@ -396,7 +377,6 @@ private:
     QSize contentSize_;
     bool contentDark_ = true, dirty_ = true;
     int shift_P_ = 0, lastOff_ = -1;
-    QElapsedTimer age_;
 
     QString yText(double v) const {
         if (fmt_) return fmt_(v);

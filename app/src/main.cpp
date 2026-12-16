@@ -32,13 +32,14 @@
 static int g_sigPipe[2] = {-1, -1};
 static void onSigUsr1(int) { char c = 1; if (write(g_sigPipe[1], &c, 1) < 0) {} }
 
-// App icon: blue-to-teal rounded tile with one bold white line chart, a soft filled area and an end dot (stays readable at 16 px).
+// App icon: blue-to-teal tile, a monitor showing a plot, and a magnifying glass over its corner.
 static QPixmap drawIcon(int s) {
     QPixmap pm(s, s);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
     const double u = s / 128.0;
+    auto W = [&](double w) { return std::max(1.2, w * u); };
     QPainterPath tile;
     tile.addRoundedRect(QRectF(3 * u, 3 * u, s - 6 * u, s - 6 * u), 28 * u, 28 * u);
     QLinearGradient bg(0, 0, s, s);
@@ -46,30 +47,57 @@ static QPixmap drawIcon(int s) {
     bg.setColorAt(1, QColor(0x0d, 0x9f, 0x9b));
     p.fillPath(tile, bg);
     p.setClipPath(tile);
-    QLinearGradient sheen(0, 0, 0, s * 0.55);   // soft light at the top
-    sheen.setColorAt(0, QColor(255, 255, 255, 60));
+    QLinearGradient sheen(0, 0, 0, s * 0.5);
+    sheen.setColorAt(0, QColor(255, 255, 255, 55));
     sheen.setColorAt(1, QColor(255, 255, 255, 0));
-    p.fillRect(QRectF(0, 0, s, s * 0.55), sheen);
-    const std::vector<QPointF> pts = {{14, 92}, {36, 70}, {56, 82}, {80, 44}, {98, 56}, {114, 32}};
+    p.fillRect(QRectF(0, 0, s, s * 0.5), sheen);
+
+    // monitor: stand, then screen
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(255, 255, 255));
+    p.drawRoundedRect(QRectF(54 * u, 80 * u, 20 * u, 18 * u), 3 * u, 3 * u);          // neck
+    p.drawRoundedRect(QRectF(38 * u, 94 * u, 52 * u, 10 * u), 5 * u, 5 * u);          // base
+    const QRectF scr(16 * u, 20 * u, 96 * u, 64 * u);
+    p.drawRoundedRect(scr, 10 * u, 10 * u);                                           // bezel
+    p.setBrush(QColor(0x0f, 0x1f, 0x35));
+    p.drawRoundedRect(scr.adjusted(6 * u, 6 * u, -6 * u, -6 * u), 5 * u, 5 * u);      // screen
+    // plot on the screen
+    const std::vector<QPointF> pts = {{26, 70}, {42, 54}, {56, 63}, {74, 38}, {90, 48}, {102, 34}};
     QPainterPath line;
     line.moveTo(pts[0] * u);
     for (size_t i = 0; i + 1 < pts.size(); i++) {
         const QPointF p0 = pts[i ? i - 1 : 0] * u, p1 = pts[i] * u, p2 = pts[i + 1] * u, p3 = pts[std::min(i + 2, pts.size() - 1)] * u;
         line.cubicTo(p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2);
     }
-    QPainterPath area = line;                  // fill under the line down to the tile edge
-    area.lineTo(pts.back().x() * u, s);
-    area.lineTo(pts.front().x() * u, s);
-    area.closeSubpath();
-    p.fillPath(area, QColor(255, 255, 255, 56));
-    p.setPen(QPen(QColor(255, 255, 255), std::max(1.5, 9 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setClipPath(tile);
     p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(0x5e, 0xf0, 0xa8), W(5.5), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPath(line);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(255, 255, 255));
-    p.drawEllipse(pts.back() * u, 10 * u, 10 * u);
-    p.setBrush(QColor(0xff, 0x78, 0x00));
-    p.drawEllipse(pts.back() * u, 5 * u, 5 * u);
+
+    // magnifying glass over the bottom-right corner of the screen
+    const QPointF c(88 * u, 74 * u);
+    const double r = 19 * u;
+    p.setPen(QPen(QColor(0xff, 0x78, 0x00), W(10), Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(c + QPointF(r * 0.72, r * 0.72), QPointF(116 * u, 104 * u));            // handle
+    {   // lens: a zoomed-in piece of the plot
+        p.save();
+        QPainterPath lens;
+        lens.addEllipse(c, r, r);
+        p.setClipPath(lens, Qt::IntersectClip);
+        p.fillPath(lens, QColor(0x0f, 0x1f, 0x35));
+        p.translate(c);
+        p.scale(1.9, 1.9);
+        p.translate(-QPointF(83, 46) * u);
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0x5e, 0xf0, 0xa8), W(4), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(line);
+        p.restore();
+    }
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(0x1d, 0x4e, 0x89, 110), W(13)));
+    p.drawEllipse(c, r, r);                                                            // soft edge for contrast
+    p.setPen(QPen(QColor(255, 255, 255), W(8)));
+    p.drawEllipse(c, r, r);                                                            // lens rim
     return pm;
 }
 

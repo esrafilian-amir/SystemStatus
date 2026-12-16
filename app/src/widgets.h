@@ -307,14 +307,22 @@ protected:
         p.setFont(f);
         for (int i = 0; i < n; i++) {
             const int cx = (i / rows) * cw, y = (i % rows) * kRow + 2;
-            p.fillRect(QRect(cx + 2, y + 3, 34, 14), Col::thread(i));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            QColor tc = Col::thread(i);
+            QLinearGradient g(0, y + 4, 0, y + 18);              // subtle top-to-bottom shading
+            g.setColorAt(0, tc.lighter(118));
+            g.setColorAt(1, tc.darker(108));
+            p.setBrush(g);
+            p.drawRoundedRect(QRectF(cx + 3, y + 4, 18, 14), 5, 5);
+            p.setRenderHint(QPainter::Antialiasing, false);
             p.setPen(Col::text());
-            p.drawText(QRect(cx + 44, y, 58, kRow), Qt::AlignLeft | Qt::AlignVCenter, QString("CPU%1").arg(i));
-            p.drawText(QRect(cx + 100, y, 56, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(use_[i], 'f', 1) + "%");
+            p.drawText(QRect(cx + 30, y, 58, kRow), Qt::AlignLeft | Qt::AlignVCenter, QString("CPU%1").arg(i));
+            p.drawText(QRect(cx + 72, y, 44, kRow), Qt::AlignRight | Qt::AlignVCenter, QString::number(use_[i], 'f', 0) + "%");
             p.setPen(Col::heat(temp_[i], warm_, hot_, crit_));
-            p.drawText(QRect(cx + 160, y, 38, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(temp_[i]) ? QString("–") : QString::number(temp_[i], 'f', 0) + "°");
+            p.drawText(QRect(cx + 120, y, 36, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(temp_[i]) ? QString("–") : QString::number(temp_[i], 'f', 0) + "°");
             p.setPen((base_ > 0 && freq_[i] > base_ + 50) ? Col::blue() : Col::dim());   // blue = running in turbo
-            p.drawText(QRect(cx + 204, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i] / 1000.0, 'f', 2) + " GHz");
+            p.drawText(QRect(cx + 162, y, 66, kRow), Qt::AlignRight | Qt::AlignVCenter, std::isnan(freq_[i]) ? QString("–") : QString::number(freq_[i] / 1000.0, 'f', 2) + " GHz");
         }
     }
 
@@ -322,7 +330,7 @@ private:
     static constexpr int kRow = 22;
     std::vector<float> use_, temp_, freq_;
     double warm_ = 66, hot_ = 80, crit_ = 89, base_ = 0;
-    static int colsFor(int w) { return std::max(1, w / 290); }
+    static int colsFor(int w) { return std::max(1, w / 240); }
     int rowsFor(int w) const { return std::max(1, (int(use_.size()) + colsFor(w) - 1) / colsFor(w)); }
 };
 

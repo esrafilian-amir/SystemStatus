@@ -200,7 +200,7 @@ public:
             b->setCheckable(true);
             b->setCursor(Qt::PointingHandCursor);
             b->setObjectName("range");
-            if (i == 1) b->setChecked(true);
+            if (i == 0) b->setChecked(true);
             grp->addButton(b, secs[i]);
             head->addWidget(b);
         }
@@ -313,8 +313,8 @@ public:
         if (vis(cMem_)) {
             cMem_->setSeries({{"Memory", Col::red(), true, fetch(6)}, {"Swap", Col::green(), false, fetch(7)}}, now, step);
             pcMem_->setText(QString("<span style='color:#e01b24'>●</span> %1 (%2%) of %3 · cache %4<br><span style='color:#33d17a'>●</span> Swap %5 (%6%) of %7")
-                                .arg(humanBytes(s_.memUsed)).arg(s_.memPct, 0, 'f', 1).arg(humanBytes(s_.memTotal), humanBytes(s_.memCached))
-                                .arg(humanBytes(s_.swapUsed)).arg(s_.swapPct, 0, 'f', 1).arg(humanBytes(s_.swapTotal)));
+                                .arg(humanBytes(s_.memUsed)).arg(s_.memPct, 0, 'f', 0).arg(humanBytes(s_.memTotal), humanBytes(s_.memCached))
+                                .arg(humanBytes(s_.swapUsed)).arg(s_.swapPct, 0, 'f', 0).arg(humanBytes(s_.swapTotal)));
         }
         if (vis(cNet_)) {
             cNet_->setSeries({{"Receiving", Col::blue(), true, fetch(8)}, {"Sending", Col::orange(), true, fetch(9)}}, now, step);
@@ -341,7 +341,7 @@ private:
     UsageRing &ring_;
     QScrollArea *scroll_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
-    int range_ = 60;
+    int range_ = 30;
     ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
     PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;
     CpuLegend *legend_;

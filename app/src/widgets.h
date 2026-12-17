@@ -146,8 +146,31 @@ bool rerendered = false;
         if (hoverX_ >= plot_.left() && hoverX_ <= plot_.right()) {
             p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
             p.drawLine(hoverX_, plot_.top(), hoverX_, plot_.bottom());
+            if (hoverY_ >= plot_.top() && hoverY_ <= plot_.bottom()) drawHoverY(p, sec);
         }
         drawExpandIcon(p);
+    }
+
+    // Horizontal guide at the mouse height, with the value under it written on the y axis (a chip over the axis labels).
+    void drawHoverY(QPainter &p, bool sec) {
+        const double f = std::min(1.0, std::max(0.0, double(plot_.bottom() - hoverY_) / std::max(1, plot_.height() - 1)));
+        p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
+        p.drawLine(plot_.left(), hoverY_, plot_.right(), hoverY_);
+        auto chip = [&](const QString &txt, bool rightSide) {
+            const QFontMetrics fm(p.font());
+            const int w = fm.horizontalAdvance(txt) + 10, h = fm.height() + 2;
+            const int x = rightSide ? plot_.right() + 3 : plot_.left() - 3 - w;
+            const int y = std::min(height() - h, std::max(0, hoverY_ - h / 2));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(Col::frame(), 1));
+            p.setBrush(Col::plotBg());
+            p.drawRoundedRect(QRectF(x + 0.5, y + 0.5, w, h), 4, 4);
+            p.setPen(Col::text());
+            p.drawText(QRect(x, y, w + 1, h + 1), Qt::AlignCenter, txt);
+            p.setRenderHint(QPainter::Antialiasing, false);
+        };
+        chip(yText(loY_ + f * (ymax_ - loY_)), true);
+        if (sec) chip(QString::number(f * 100.0, 'f', 0) + " %", false);
     }
 
     // Four corner brackets pointing outwards (expand) or inwards (back to normal size), in a small translucent tile.
@@ -398,12 +421,13 @@ bool rerendered = false;
         const bool onIcon = onExpand_ && iconRect_.contains(e->position().toPoint());
         if (onIcon != iconHover_) { iconHover_ = onIcon; setCursor(onIcon ? Qt::PointingHandCursor : Qt::ArrowCursor); }
         if (onIcon) {
-            hoverX_ = -1;
+            hoverX_ = hoverY_ = -1;
             update();
             QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), expanded_ ? "Back to normal size (Esc)" : "Expand to the full window", this);
             return;
         }
         hoverX_ = int(e->position().x());
+        hoverY_ = int(e->position().y());
         update();
         if (series_.empty() || plot_.width() < 20) return;
         const int n = int(series_[0].data.size());
@@ -422,14 +446,14 @@ bool rerendered = false;
         if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
         QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), tip, this);
     }
-    void leaveEvent(QEvent *) override { hoverX_ = -1; iconHover_ = false; unsetCursor(); QToolTip::hideText(); update(); }
+    void leaveEvent(QEvent *) override { hoverX_ = hoverY_ = -1; iconHover_ = false; unsetCursor(); QToolTip::hideText(); update(); }
 
 private:
     QString unit_;
     std::vector<Series> series_;
     std::function<QString(double)> fmt_;
     time_t end_ = 0;
-    int step_ = 1, dec_ = 1, hoverX_ = -1;
+    int step_ = 1, dec_ = 1, hoverX_ = -1, hoverY_ = -1;
     double fixedHi_ = 0, minTop_ = 1, ymax_ = 1, loY_ = 0;
     double holdTop_ = 0;       // y-axis top kept between renders (see renderContent)
     long long holdKey_ = 0;

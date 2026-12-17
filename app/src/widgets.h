@@ -61,7 +61,7 @@ inline QString relDur(int s) {
     if (s < 60) return QString("%1 secs").arg(s);
     if (s < 3600) return s % 60 == 0 ? QString("%1 min").arg(s / 60) : QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
     if (s < 86400) return s % 3600 == 0 ? QString("%1 hour%2").arg(s / 3600).arg(s / 3600 == 1 ? "" : "s") : QString("%1 h %2 min").arg(s / 3600).arg((s % 3600) / 60);
-    return QString("%1 days").arg(s / 86400);
+    return QString("%1 day%2").arg(s / 86400).arg(s / 86400 == 1 ? "" : "s");
 }
 
 class ChartWidget : public QWidget {
@@ -81,14 +81,26 @@ public:
         setMinimumHeight(100);
         setMinimumWidth(150);
     }
-    void setFixedY(double hi) { fixedHi_ = hi; }
-    void setUnit(const QString &u) { if (u != unit_) holdTop_ = 0; unit_ = u; }
-    void setMinTop(double v) { minTop_ = v; }
-    void setMinY(double v) { if (v != loY_) holdTop_ = 0; loY_ = v; }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
-    void setDecimals(int d) { dec_ = d; }
-    void setYFormatter(std::function<QString(double)> f) { fmt_ = std::move(f); }
+    // Every setting is forwarded to the mirror, the chart that shows the same data when this one is expanded to the full window.
+    void setFixedY(double hi) { fixedHi_ = hi; if (mirror_) mirror_->setFixedY(hi); }
+    void setUnit(const QString &u) { if (u != unit_) holdTop_ = 0; unit_ = u; if (mirror_) mirror_->setUnit(u); }
+    void setMinTop(double v) { minTop_ = v; if (mirror_) mirror_->setMinTop(v); }
+    void setMinY(double v) { if (v != loY_) holdTop_ = 0; loY_ = v; if (mirror_) mirror_->setMinY(v); }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
+    void setDecimals(int d) { dec_ = d; if (mirror_) mirror_->setDecimals(d); }
+    void setYFormatter(std::function<QString(double)> f) { fmt_ = f; if (mirror_) mirror_->setYFormatter(std::move(f)); }
+
+    // The expand icon in the plot's corner: click calls f (the window expands or collapses this chart).
+    void setOnExpand(std::function<void()> f) { onExpand_ = std::move(f); update(); }
+    void setExpandedLook(bool on) { expanded_ = on; update(); }
+    ChartWidget *mirror() const { return mirror_; }
+    void setMirror(ChartWidget *m) {
+        mirror_ = m;
+        if (!m) return;
+        m->setUnit(unit_); m->setFixedY(fixedHi_); m->setMinTop(minTop_); m->setMinY(loY_); m->setDecimals(dec_); m->setYFormatter(fmt_);
+    }
 
     void setSeries(std::vector<Series> s, time_t end, int step) {
+        if (mirror_ && mirror_->isVisible()) mirror_->setSeries(s, end, step);   // only copied while the expanded view is on screen
         series_ = std::move(s);
         end_ = end;
         step_ = step;
@@ -135,6 +147,47 @@ bool rerendered = false;
             p.setPen(QPen(Col::dim(), 1, Qt::DashLine));
             p.drawLine(hoverX_, plot_.top(), hoverX_, plot_.bottom());
         }
+        drawExpandIcon(p);
+    }
+
+    // Four corner brackets pointing outwards (expand) or inwards (back to normal size), in a small translucent tile.
+    void drawExpandIcon(QPainter &p) {
+        if (!onExpand_ || plot_.width() < 80) return;
+        iconRect_ = QRect(plot_.right() - 23, plot_.top() + 4, 19, 19);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QColor bg = Col::plotBg();
+        bg.setAlpha(iconHover_ ? 240 : 175);
+        p.setPen(Qt::NoPen);
+        p.setBrush(bg);
+        p.drawRoundedRect(iconRect_, 4, 4);
+        p.setPen(QPen(iconHover_ ? Col::text() : Col::dim(), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        const QRectF r = QRectF(iconRect_).adjusted(5, 5, -5, -5);
+        const double l = r.left(), t = r.top(), rr = r.right(), b = r.bottom(), a = 3.4;
+        if (!expanded_) {
+            p.drawPolyline(QPolygonF({QPointF(l, t + a), QPointF(l, t), QPointF(l + a, t)}));
+            p.drawPolyline(QPolygonF({QPointF(rr - a, t), QPointF(rr, t), QPointF(rr, t + a)}));
+            p.drawPolyline(QPolygonF({QPointF(rr, b - a), QPointF(rr, b), QPointF(rr - a, b)}));
+            p.drawPolyline(QPolygonF({QPointF(l + a, b), QPointF(l, b), QPointF(l, b - a)}));
+        } else {
+            p.drawPolyline(QPolygonF({QPointF(l, t + a), QPointF(l + a, t + a), QPointF(l + a, t)}));
+            p.drawPolyline(QPolygonF({QPointF(rr - a, t), QPointF(rr - a, t + a), QPointF(rr, t + a)}));
+            p.drawPolyline(QPolygonF({QPointF(rr, b - a), QPointF(rr - a, b - a), QPointF(rr - a, b)}));
+            p.drawPolyline(QPolygonF({QPointF(l + a, b), QPointF(l + a, b - a), QPointF(l, b - a)}));
+        }
+    }
+
+    // No pixmaps are kept while the chart is hidden (collapsed section, expanded sibling, window in the tray).
+    void hideEvent(QHideEvent *e) override {
+        content_ = QPixmap();
+        decor_ = QPixmap();
+        dirty_ = true;
+        QWidget::hideEvent(e);
+    }
+
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton && onExpand_ && iconRect_.contains(e->position().toPoint())) { QToolTip::hideText(); onExpand_(); return; }
+        QWidget::mousePressEvent(e);
     }
 
     // Renders background, grid and every series once per sample into content_, one sample wider than the visible plot.
@@ -281,7 +334,7 @@ bool rerendered = false;
         // time labels (fixed, relative to now) and y labels
         const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
         int nt = 6;
-        if (span >= 604800) nt = 7; else if (span == 300 || span == 900) nt = 5;
+        if (span >= 604800) nt = 7; else if (span == 300 || span == 900 || span == 36000) nt = 5;
         p.setPen(QPen(Col::grid(), 1));   // static grid: it never moves, only the plotted lines do
         for (int i = 1; i < 4; i++) {
             int y = plot_.bottom() - i * (plot_.height() - 1) / 4;
@@ -342,6 +395,14 @@ bool rerendered = false;
     }
 
     void mouseMoveEvent(QMouseEvent *e) override {
+        const bool onIcon = onExpand_ && iconRect_.contains(e->position().toPoint());
+        if (onIcon != iconHover_) { iconHover_ = onIcon; setCursor(onIcon ? Qt::PointingHandCursor : Qt::ArrowCursor); }
+        if (onIcon) {
+            hoverX_ = -1;
+            update();
+            QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), expanded_ ? "Back to normal size (Esc)" : "Expand to the full window", this);
+            return;
+        }
         hoverX_ = int(e->position().x());
         update();
         if (series_.empty() || plot_.width() < 20) return;
@@ -361,7 +422,7 @@ bool rerendered = false;
         if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
         QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), tip, this);
     }
-    void leaveEvent(QEvent *) override { hoverX_ = -1; QToolTip::hideText(); update(); }
+    void leaveEvent(QEvent *) override { hoverX_ = -1; iconHover_ = false; unsetCursor(); QToolTip::hideText(); update(); }
 
 private:
     QString unit_;
@@ -377,6 +438,10 @@ private:
     QSize contentSize_;
     bool contentDark_ = true, dirty_ = true;
     int shift_P_ = 0, lastOff_ = -1;
+    ChartWidget *mirror_ = nullptr;   // the full-window twin of this chart
+    std::function<void()> onExpand_;
+    QRect iconRect_;
+    bool expanded_ = false, iconHover_ = false;
 
     QString yText(double v) const {
         if (fmt_) return fmt_(v);
@@ -533,29 +598,38 @@ private:
     }
 };
 
-// Small captioned plot: title above, value text below.
+// Captioned plot: title above, value text below. The "big" variant (the expanded twin) has no height limit.
 class PlotCell : public QWidget {
 public:
-    PlotCell(const QString &title, ChartWidget *chart, QWidget *parent = nullptr) : QWidget(parent), chart_(chart) {
+    PlotCell(const QString &title, ChartWidget *chart, QWidget *parent = nullptr, bool big = false) : QWidget(parent), chart_(chart) {
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(3);
-        if (!title.isEmpty()) {
-            auto *t = new QLabel(title);
-            t->setObjectName("plotTitle");
-            v->addWidget(t);
+        title_ = new QLabel(title);
+        title_->setObjectName("plotTitle");
+        title_->setTextFormat(Qt::RichText);
+        title_->setVisible(!title.isEmpty());
+        v->addWidget(title_);
+        if (big) {
+            chart->setMinimumHeight(220);
+        } else {
+            chart->setMinimumHeight(104);
+            chart->setMaximumHeight(130);
         }
-        chart->setMinimumHeight(104);
-        chart->setMaximumHeight(130);
-        v->addWidget(chart);
+        v->addWidget(chart, big ? 1 : 0);
         value_ = new QLabel;
         value_->setTextFormat(Qt::RichText);
         value_->setStyleSheet("font-size:12px;");
         v->addWidget(value_);
     }
     ChartWidget *chart() { return chart_; }
-    void setText(const QString &t) { value_->setText(th(t)); }
+    // Text and title are copied to the twin, the cell shown in the expanded view.
+    void setTwin(PlotCell *t) { twin_ = t; }
+    void setText(const QString &t) { value_->setText(th(t)); if (twin_) twin_->setText(t); }
+    void setTitle(const QString &t) { title_->setText(th(t)); title_->setVisible(!t.isEmpty()); }
+    void setTwinTitle(const QString &t) { if (twin_) twin_->setTitle(t); }
 private:
     ChartWidget *chart_;
-    QLabel *value_;
+    QLabel *title_, *value_;
+    PlotCell *twin_ = nullptr;
 };

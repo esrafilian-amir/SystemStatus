@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QFileSystemWatcher>
 #include <QFrame>
@@ -13,6 +14,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSocketNotifier>
 #include <QStyle>
 #include <QStandardPaths>
@@ -24,6 +26,7 @@
 #include <QVBoxLayout>
 #include <QMainWindow>
 #include <csignal>
+#include <map>
 #include <ctime>
 
 #include "history.h"
@@ -32,6 +35,7 @@
 
 static int g_sigPipe[2] = {-1, -1};
 static void onSigUsr1(int) { char c = 1; if (write(g_sigPipe[1], &c, 1) < 0) {} }
+static void onSigQuit(int) { char c = 'q'; if (write(g_sigPipe[1], &c, 1) < 0) {} }
 
 // App icon: blue-to-teal tile, a monitor showing a plot, and a magnifying glass over its corner.
 static QPixmap drawIcon(int s) {
@@ -219,12 +223,15 @@ public:
     }
     int idx() const { return idx_; }
     ChartWidget *chart() { return cell_->chart(); }
+    PlotCell *cell() { return cell_; }
 
     // "nvme0n1 2.0 TB (20.0 GB used) 33 °C"   or   "sdb 12.0 TB (not mounted)"
     void updateText(const DiskState &d) {
         QString state = d.totalBytes ? QString("(%1 used)").arg(humanSize10(d.usedBytes)) : QString("(not mounted)");
         QString temp = std::isnan(d.tempC) ? QString() : QString(" &nbsp;%1 °C").arg(d.tempC, 0, 'f', 0);
-        title_->setText(th(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 %3</span>%4").arg(name_, size_, state, temp)));
+        const QString title = QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2 %3</span>%4").arg(name_, size_, state, temp);
+        title_->setText(th(title));
+        cell_->setTwinTitle(title);
         cell_->setText(QString("<span style='color:#3584e4'>▼ Read</span> %1 &nbsp; <span style='color:#ff7800'>▲ Write</span> %2<br>"
                                "<span style='color:#33d17a'>● Active time</span> %3 % &nbsp;·&nbsp; Response %4 ms")
                            .arg(humanRate(d.readMBs), humanRate(d.writeMBs)).arg(d.busy, 0, 'f', 0).arg(d.respMs, 0, 'f', 1));
@@ -266,20 +273,20 @@ public:
         connect(turboBtn_, &QPushButton::clicked, this, [this] { toggleTurbo(); });
         head->addWidget(turboBtn_);
         head->addStretch();
-        auto *grp = new QButtonGroup(this);
-        const char *labels[] = {"30 sec", "1 min", "5 min", "30 min", "1 hour"};
-        const int secs[] = {30, 60, 300, 1800, 3600};
-        for (int i = 0; i < 5; i++) {
-            auto *b = new QPushButton(labels[i]);
-            b->setCheckable(true);
-            b->setCursor(Qt::PointingHandCursor);
-            b->setObjectName("range");
-            if (i == 1) b->setChecked(true);
-            grp->addButton(b, secs[i]);
-            head->addWidget(b);
-        }
-        connect(grp, &QButtonGroup::idClicked, this, [this](int id) { range_ = id; refresh(); });
-        if (const char *e = getenv("SYSTEMSTATUS_RANGE")) if (auto *rb = grp->button(atoi(e))) { rb->setChecked(true); range_ = atoi(e); }   // test hook
+        auto *rangeLbl = new QLabel("Time range");
+        rangeLbl->setObjectName("dim");
+        head->addWidget(rangeLbl);
+        auto *range = new QComboBox;
+        range->setObjectName("range");
+        range->setCursor(Qt::PointingHandCursor);
+        static const struct { const char *label; int secs; } kRanges[] = {
+            {"30 seconds", 30}, {"1 minute", 60}, {"5 minutes", 300}, {"30 minutes", 1800}, {"1 hour", 3600},
+            {"10 hours", 36000}, {"24 hours", 86400}, {"1 week", 604800}, {"1 month", 2592000}};
+        for (const auto &r : kRanges) range->addItem(r.label, r.secs);
+        range->setCurrentIndex(1);   // default: 1 minute
+        if (const char *e = getenv("SYSTEMSTATUS_RANGE")) if (int i = range->findData(atoi(e)); i >= 0) { range->setCurrentIndex(i); range_ = atoi(e); }   // test hook
+        connect(range, &QComboBox::currentIndexChanged, this, [this, range](int i) { range_ = range->itemData(i).toInt(); refresh(); });
+        head->addWidget(range);
         root->addLayout(head);
 
         auto *content = new QWidget;
@@ -303,6 +310,38 @@ public:
         // the plots to animate. (Not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget.)
         charts_ = {cCpu_, cTemp_, cFreq_, cMem_, cNet_};
         for (DiskBlock *b : blocks_) charts_.push_back(b->chart());
+
+        // Expand icon on every plot: the plot fills the window (a twin chart that mirrors the data), Esc or the icon returns.
+        expandHost_ = new QWidget;
+        auto *ehl = new QVBoxLayout(expandHost_);
+        ehl->setContentsMargins(0, 4, 8, 8);
+        expandHost_->hide();
+        root->addWidget(expandHost_, 1);
+        auto addTwin = [&](ChartWidget *src, PlotCell *srcCell, const QString &title) {
+            auto *mc = new ChartWidget("");
+            mc->setExpandedLook(true);
+            auto *tw = new PlotCell(title, mc, nullptr, true);
+            tw->hide();
+            ehl->addWidget(tw, 1);
+            src->setMirror(mc);
+            src->setOnExpand([this, tw] { expand(tw); });
+            mc->setOnExpand([this] { collapse(); });
+            if (srcCell) srcCell->setTwin(tw);
+            twins_[src] = tw;
+            expandables_.push_back(src);
+            charts_.push_back(mc);
+        };
+        addTwin(cCpu_, nullptr, "CPU usage");
+        addTwin(cTemp_, pcTemp_, "Temperature");
+        addTwin(cFreq_, pcFreq_, "Frequency");
+        addTwin(cMem_, pcMem_, "Memory and Swap");
+        addTwin(cNet_, pcNet_, "Network");
+        for (DiskBlock *b : blocks_) addTwin(b->chart(), b->cell(), "");
+        new QShortcut(QKeySequence(Qt::Key_Escape), this, [this] { collapse(); });
+        if (const char *e = getenv("SYSTEMSTATUS_EXPAND")) {   // test hook: start with plot number N expanded
+            const size_t i = size_t(atoi(e));
+            if (i < expandables_.size()) QTimer::singleShot(500, this, [this, i] { expand(twins_[expandables_[i]]); });
+        }
         auto *smooth = new QTimer(this);
         smooth->setTimerType(Qt::PreciseTimer);   // the default coarse timer jitters by up to 5%, which shows as stutter
         smooth->setInterval(16);
@@ -329,10 +368,35 @@ public:
     }
 
     void bringUp() { showNormal(); raise(); activateWindow(); refresh(); }
+
+    // Full-window view of one plot (its twin cell replaces the scrolling page); collapse() puts the page back.
+    void expand(PlotCell *tw) {
+        if (expanded_) return;
+        expanded_ = tw;
+        scroll_->hide();
+        tw->show();
+        expandHost_->show();
+        refresh();
+        QTimer::singleShot(0, this, [this] { refresh(); });   // once the new layout has its size
+    }
+    void collapse() {
+        if (!expanded_) return;
+        expanded_->hide();
+        expandHost_->hide();
+        expanded_ = nullptr;
+        scroll_->show();
+        refresh();
+        QTimer::singleShot(0, this, [this] { refresh(); });
+    }
     bool shouldDraw() const { return isVisible() && !isMinimized(); }
     bool forceVis_ = false;
     QList<ChartWidget *> charts_;
     bool vis(const QWidget *w) const { return forceVis_ || (w->isVisible() && !w->visibleRegion().isEmpty()); }
+    bool visC(const ChartWidget *c) const { return vis(c) || (c->mirror() && c->mirror()->isVisible()); }   // on the page, or expanded
+    QWidget *expandHost_ = nullptr;
+    PlotCell *expanded_ = nullptr;
+    std::map<ChartWidget *, PlotCell *> twins_;
+    std::vector<ChartWidget *> expandables_;
     void prepareShot() { forceVis_ = true; scroll_->widget()->resize(1160, scroll_->widget()->sizeHint().height()); refresh(); }
     QPixmap shot() { forceVis_ = true; refresh(); QWidget *c = scroll_->widget(); c->resize(1160, c->sizeHint().height()); return c->grab(); }
 
@@ -348,13 +412,14 @@ public:
         if (!shouldDraw()) return;
         const double warm = s_.tmaxC * 0.70, hot = s_.tmaxC * 0.85, crit = s_.tmaxC * 0.95;
         const time_t now = time(nullptr);
-        const int step = History::bucketFor(range_);           // seconds per plotted point
+        const int step = bucketFor(range_);           // seconds per plotted point
         auto fetch = [&](int m) { std::vector<float> v; h_.fetch(m, now, range_, v); return v; };
 
         updateTurboButton();
 
         // ---- CPU
-        if (vis(cCpu_)) {
+        if (visC(cCpu_)) {
+            twins_[cCpu_]->setTitle(cpuMetric_ == 0 ? "CPU usage" : cpuMetric_ == 1 ? "CPU temperature, all threads" : "CPU frequency, all threads");
             static const UsageRing::Metric kMet[] = {UsageRing::Usage, UsageRing::Temp, UsageRing::Freq};
             const bool fr = cpuMetric_ == 2;
             cCpu_->setMinY(cpuMetric_ == 1 ? 25 : cpuMetric_ == 2 ? s_.minFreqMHz / 1000.0 : 0);
@@ -397,7 +462,7 @@ public:
         auto colored = [&](double v, const QString &txt) {
             return QString("<span style='color:%1'>%2</span>").arg(Col::heat(v, warm, hot, crit).name(), txt);
         };
-        if (vis(cTemp_)) {
+        if (visC(cTemp_) || visC(cFreq_)) {
             std::vector<ChartWidget::Series> ts;
             ts.push_back({"Average", Col::cyan(), true, fetch(0)});
             ts.push_back({"Hottest core", Col::orange(), false, fetch(1)});
@@ -414,7 +479,7 @@ public:
                 cFreq_->setSeries({{"Average", Col::green(), true, std::move(f)}}, now, step);
             }
         }
-        if (vis(cTemp_)) {
+        if (visC(cTemp_) || visC(cFreq_)) {
             pcTemp_->setText(QString("Average %1 · Hottest %2")
                                  .arg(colored(s_.avgTemp, std::isnan(s_.avgTemp) ? "–" : QString("%1 °C").arg(s_.avgTemp, 0, 'f', 1)),
                                       colored(s_.maxTemp, std::isnan(s_.maxTemp) ? "–" : QString("%1 °C").arg(s_.maxTemp, 0, 'f', 1))));
@@ -423,13 +488,13 @@ public:
         }
 
         // ---- memory + network
-        if (vis(cMem_)) {
+        if (visC(cMem_)) {
             cMem_->setSeries({{"Memory", Col::red(), true, fetch(6)}, {"Swap", Col::green(), false, fetch(7)}}, now, step);
             pcMem_->setText(QString("<span style='color:#e01b24'>●</span> %1 (%2%) of %3 · cache %4<br><span style='color:#33d17a'>●</span> Swap %5 (%6%) of %7")
                                 .arg(humanBytes(s_.memUsed)).arg(s_.memPct, 0, 'f', 0).arg(humanBytes(s_.memTotal), humanBytes(s_.memCached))
                                 .arg(humanBytes(s_.swapUsed)).arg(s_.swapPct, 0, 'f', 0).arg(humanBytes(s_.swapTotal)));
         }
-        if (vis(cNet_)) {
+        if (visC(cNet_)) {
             cNet_->setSeries({{"Receiving", Col::blue(), true, fetch(8)}, {"Sending", Col::orange(), true, fetch(9)}}, now, step);
             pcNet_->setText(QString("<span style='color:#3584e4'>▼ Receiving</span> %1 &nbsp; <span style='color:#ff7800'>▲ Sending</span> %2<br>"
                                     "<span style='color:#9a9aa2'>Total %3 received · %4 sent</span>")
@@ -438,7 +503,7 @@ public:
 
         // ---- disks
         for (DiskBlock *b : blocks_) {
-            if (!vis(b)) continue;
+            if (!visC(b->chart())) continue;
             const DiskState &d = s_.disks[b->idx()];
             int m = Sampler::kBaseMetrics + 4 * b->idx();
             b->updateText(d);
@@ -640,6 +705,9 @@ static void applyTheme(QApplication &app, bool dark) {
         QLabel#plotTitle { font-weight:600; color:@FG@; }
         QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:@FG@; }
         QPushButton#range { background:@BTN@; border:1px solid @BTNB@; padding:5px 12px; border-radius:6px; color:@BTNT@; }
+        QComboBox#range { background:@BTN@; border:1px solid @BTNB@; padding:4px 10px; border-radius:6px; color:@BTNT@; min-width:96px; }
+        QComboBox#range:hover { border-color:@SELB@; }
+        QComboBox#range QAbstractItemView { background:@BG@; color:@FG@; selection-background-color:@SEL@; selection-color:@SELT@; border:1px solid @BTNB@; outline:0; }
         QPushButton#range:checked { background:@SEL@; border-color:@SELB@; color:@SELT@; }
         QPushButton#turbo { background:@ONBG@; border:1px solid @ONB@; border-radius:14px; padding:4px 14px; color:@ONT@; font-weight:600; }
         QPushButton#turbo[off="true"] { background:@OFFBG@; border-color:@OFFB@; color:@OFFT@; }
@@ -706,6 +774,22 @@ int main(int argc, char **argv) {
 
     UsageRing ring;
     ring.init(int(sampler.threads.size()));
+
+    // The two coarse tiers (1 min / 10 min slots) are kept in a file, so the 10 h ... 1 month views survive a restart.
+    // SYSTEMSTATUS_HISTORY_FILE=path overrides the location; screenshot runs use no file unless one is given.
+    std::string histPath;
+    if (const char *e = getenv("SYSTEMSTATUS_HISTORY_FILE")) histPath = e;
+    else if (!getenv("SYSTEMSTATUS_SHOT")) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);   // ~/.local/share/systemstatus
+        if (!dir.isEmpty() && QDir().mkpath(dir)) histPath = (dir + "/history.bin").toStdString();
+    }
+    if (!histPath.empty()) loadHistory(histPath, hist, ring);
+    auto saveNow = [&] { if (!histPath.empty()) saveHistory(histPath, hist, ring); };
+    QTimer saveTimer;
+    saveTimer.setInterval(30 * 60 * 1000);
+    QObject::connect(&saveTimer, &QTimer::timeout, saveNow);
+    saveTimer.start();
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, saveNow);
     MainWindow win(sampler, hist, ring);
 
     if (pipe(g_sigPipe) == 0) {
@@ -713,8 +797,17 @@ int main(int argc, char **argv) {
         memset(&sa, 0, sizeof sa);
         sa.sa_handler = onSigUsr1;
         sigaction(SIGUSR1, &sa, nullptr);
+        sa.sa_handler = onSigQuit;   // logout / shutdown / kill: leave the event loop normally so the history gets saved
+        for (int sig : {SIGTERM, SIGINT, SIGHUP}) sigaction(sig, &sa, nullptr);
         auto *sn = new QSocketNotifier(g_sigPipe[0], QSocketNotifier::Read, &app);
-        QObject::connect(sn, &QSocketNotifier::activated, [&win] { char b[16]; if (read(g_sigPipe[0], b, sizeof b) < 0) {} win.bringUp(); });
+        QObject::connect(sn, &QSocketNotifier::activated, [&win] {
+            char b[16];
+            const ssize_t n = read(g_sigPipe[0], b, sizeof b);
+            bool quit = false;
+            for (ssize_t i = 0; i < n; i++) quit = quit || b[i] == 'q';
+            if (quit) { win.quitting = true; QApplication::quit(); }
+            else win.bringUp();
+        });
     }
 
     // sample exactly once per wall-clock second (just after the second changes): a free-running 1000 ms timer drifts against

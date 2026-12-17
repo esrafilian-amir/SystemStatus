@@ -1,9 +1,17 @@
-name: Monthly build
+name: Build and release
 
 on:
+  push:
+    branches: [main]          # every push to main builds and publishes (docs-only changes are skipped)
+    paths-ignore: ["**.md", "docs/**", "LICENSE"]
   schedule:
-    - cron: "0 3 1 * *"      # 03:00 UTC on the 1st of every month
+    - cron: "0 3 1 * *"      # 03:00 UTC on the 1st of every month (picks up newer Qt and system libraries)
   workflow_dispatch:          # run it by hand from the Actions tab
+
+# One build at a time: a second push waits for the first one instead of racing it for the "latest" release.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: write             # needed to publish the release
@@ -36,8 +44,8 @@ jobs:
       - name: Package (.deb)
         id: deb
         run: |
-          # The version grows with every build so that 'apt upgrade' sees new builds as newer.
-          DEBVER="$(cat VERSION)+$(date -u +%Y%m%d)"
+          # The version grows with every build (date, then the run number of that day's builds) so that 'apt upgrade' sees it as newer.
+          DEBVER="$(cat VERSION)+$(date -u +%Y%m%d).${GITHUB_RUN_NUMBER}"
           packaging/build-deb.sh app/build/systemstatus "$DEBVER" "systemstatus_${DEBVER}_amd64.deb"
           cp "systemstatus_${DEBVER}_amd64.deb" systemstatus_amd64.deb      # fixed name for the "latest" download URL
           echo "debfile=systemstatus_${DEBVER}_amd64.deb" >> "$GITHUB_OUTPUT"
@@ -54,8 +62,8 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest systemstatus-linux-x86_64.tar.gz systemstatus_amd64.deb "$DEBFILE" \
-            --title "System Status v$(cat VERSION) (build $(date -u +%Y-%m))" \
-            --notes "Automatic monthly build (Qt 6, Ubuntu 24.04). Install: sudo apt install ./systemstatus_amd64.deb   (or add the apt repository, see the README)." \
+            --title "System Status v$(cat VERSION) (build $(date -u +%Y-%m-%d) #${GITHUB_RUN_NUMBER})" \
+            --notes "Automatic build of commit ${GITHUB_SHA::7} (Qt 6, Ubuntu 24.04). Install: sudo apt install ./systemstatus_amd64.deb   (or add the apt repository, see the README)." \
             --latest
 
   # The apt repository is only published once the secret GPG_PRIVATE_KEY exists (see README).

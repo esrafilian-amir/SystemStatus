@@ -22,7 +22,7 @@ echo "deb [signed-by=/etc/apt/keyrings/systemstatus.gpg] https://esrafilian-amir
 sudo apt update && sudo apt install systemstatus
 ```
 
-After that, every `sudo apt update && sudo apt upgrade` installs the newest monthly build. Remove with `sudo apt remove systemstatus`.
+After that, every `sudo apt update && sudo apt upgrade` installs the newest build (every push to `main` publishes one). Remove with `sudo apt remove systemstatus`.
 
 ### Option 2: a single `.deb`
 
@@ -53,7 +53,7 @@ Then run `systemstatus` or open **System Status** from the menu and pin it to th
 
 ## Releases and the apt repository (for maintainers)
 
-GitHub Actions (`.github/workflows/build.yml`) runs on the 1st of every month (03:00 UTC) and by hand from the **Actions** tab. It builds the app, publishes the `latest` release
+GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main` (except documentation-only changes), on the 1st of every month (03:00 UTC) and by hand from the **Actions** tab. It builds the app, publishes the `latest` release
 (tarball plus `systemstatus_amd64.deb`) and, once the one-time setup below is done, also publishes the signed apt repository to GitHub Pages.
 The package version is `<VERSION>+<YYYYMMDD>` (for example `1.0+20270101`), so every build is newer than the last and `apt upgrade` picks it up. Change `VERSION` for a new feature release.
 
@@ -66,7 +66,7 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
    ```
 2. GitHub → repository **Settings → Secrets and variables → Actions → New repository secret**: name `GPG_PRIVATE_KEY`, value = the whole printed key. Keep a private backup of the key; if it is lost, users have to add a new public key.
 3. **Settings → Pages → Source: GitHub Actions.**
-4. Run the workflow once. The repository then lives at `https://esrafilian-amir.github.io/SystemStatus/` (`packaging/make-apt-repo.sh` builds and signs it).
+4. Run the workflow once (or just push: every push to `main` runs it). The repository then lives at `https://esrafilian-amir.github.io/SystemStatus/` (`packaging/make-apt-repo.sh` builds and signs it).
 
 ## Notes
 

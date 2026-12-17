@@ -109,14 +109,8 @@ public:
         }, out);
     }
 
-    bool save(FILE *f) const {
-        for (int t = 1; t < hist::kTiers; t++) if (!hist::writeVec(f, stamp_[t]) || !hist::writeVec(f, val_[t])) return false;
-        return true;
-    }
-    bool load(FILE *f) {
-        for (int t = 1; t < hist::kTiers; t++) if (!hist::readVec(f, stamp_[t]) || !hist::readVec(f, val_[t])) return false;
-        return true;
-    }
+    bool saveTier(FILE *f, int t) const { return hist::writeVec(f, stamp_[t]) && hist::writeVec(f, val_[t]); }
+    bool loadTier(FILE *f, int t) { return hist::readVec(f, stamp_[t]) && hist::readVec(f, val_[t]); }
 
 private:
     int m_ = 0;
@@ -195,15 +189,11 @@ public:
         }, out);
     }
 
-    bool save(FILE *f) const {
-        for (int t = 1; t < hist::kTiers; t++)
-            if (!hist::writeVec(f, stamp_[t]) || !hist::writeVec(f, use_[t]) || !hist::writeVec(f, temp_[t]) || !hist::writeVec(f, freq_[t])) return false;
-        return true;
+    bool saveTier(FILE *f, int t) const {
+        return hist::writeVec(f, stamp_[t]) && hist::writeVec(f, use_[t]) && hist::writeVec(f, temp_[t]) && hist::writeVec(f, freq_[t]);
     }
-    bool load(FILE *f) {
-        for (int t = 1; t < hist::kTiers; t++)
-            if (!hist::readVec(f, stamp_[t]) || !hist::readVec(f, use_[t]) || !hist::readVec(f, temp_[t]) || !hist::readVec(f, freq_[t])) return false;
-        return true;
+    bool loadTier(FILE *f, int t) {
+        return hist::readVec(f, stamp_[t]) && hist::readVec(f, use_[t]) && hist::readVec(f, temp_[t]) && hist::readVec(f, freq_[t]);
     }
 
 private:
@@ -217,8 +207,10 @@ private:
     int64_t cur_[hist::kTiers] = {-1, -1, -1};
 };
 
-// The two coarse tiers go to one file, so the long views survive a restart. The layout (metric and thread counts) is checked
-// on load; a file from another machine or layout is ignored. Written to a temporary file first, then renamed into place.
+// All tiers go to one file, so every view (also the last minute) continues after a restart; slots older than their tier's span
+// are recognised as stale and ignored. Layout: header, the two coarse tiers (version 1), then the live 1 s tier (version 2).
+// The layout (metric and thread counts) is checked on load; a file from another machine or layout is ignored.
+// Written to a temporary file first, then renamed into place.
 namespace hist {
 struct FileHeader {
     char magic[8];
@@ -227,7 +219,7 @@ struct FileHeader {
 inline FileHeader headerFor(const History &h, const UsageRing &r) {
     FileHeader fh;
     memcpy(fh.magic, "SSHIST01", 8);
-    fh.version = 1; fh.metrics = uint32_t(h.metrics()); fh.threads = uint32_t(r.threads());
+    fh.version = 2; fh.metrics = uint32_t(h.metrics()); fh.threads = uint32_t(r.threads());
     fh.slots1 = kSlots[1]; fh.slots2 = kSlots[2]; fh.bucket1 = kBucket[1]; fh.bucket2 = kBucket[2];
     return fh;
 }
@@ -238,7 +230,8 @@ inline bool saveHistory(const std::string &path, const History &h, const UsageRi
     FILE *f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     const hist::FileHeader fh = hist::headerFor(h, r);
-    bool ok = fwrite(&fh, sizeof fh, 1, f) == 1 && h.save(f) && r.save(f);
+    bool ok = fwrite(&fh, sizeof fh, 1, f) == 1 && h.saveTier(f, 1) && h.saveTier(f, 2) && r.saveTier(f, 1) && r.saveTier(f, 2)
+              && h.saveTier(f, 0) && r.saveTier(f, 0);
     ok = (fclose(f) == 0) && ok;
     if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { remove(tmp.c_str()); return false; }
     return true;
@@ -250,7 +243,12 @@ inline bool loadHistory(const std::string &path, History &h, UsageRing &r) {
     if (!f) return false;
     const hist::FileHeader want = hist::headerFor(h, r);
     hist::FileHeader got;
-    bool ok = fread(&got, sizeof got, 1, f) == 1 && memcmp(&got, &want, sizeof got) == 0 && h.load(f) && r.load(f);
+    bool ok = fread(&got, sizeof got, 1, f) == 1 && (got.version == 1 || got.version == 2);
+    const uint32_t version = got.version;
+    got.version = want.version;   // a version 1 file (coarse tiers only) is still read
+    ok = ok && memcmp(&got, &want, sizeof got) == 0
+         && h.loadTier(f, 1) && h.loadTier(f, 2) && r.loadTier(f, 1) && r.loadTier(f, 2)
+         && (version < 2 || (h.loadTier(f, 0) && r.loadTier(f, 0)));
     if (ok) { char extra; ok = fread(&extra, 1, 1, f) == 0; }   // trailing bytes: not our file
     fclose(f);
     if (!ok) { h.init(h.metrics()); r.init(r.threads()); }

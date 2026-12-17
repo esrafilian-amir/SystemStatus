@@ -134,6 +134,16 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
         p.setPen(pen);
         p.drawLine(QPointF(17.5, 5), QPointF(20, 5));          // scale ticks
         p.drawLine(QPointF(17.5, 9), QPointF(20, 9));
+    } else if (kind == 3) {                                    // clear history: trash can
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));         // lid
+        QPainterPath handle;
+        handle.moveTo(9.5, 6.5); handle.lineTo(9.5, 4.2); handle.lineTo(14.5, 4.2); handle.lineTo(14.5, 6.5);
+        p.drawPath(handle);
+        p.drawRoundedRect(QRectF(6.5, 9.5, 11, 11), 2.2, 2.2); // bin
+        p.drawLine(QPointF(10.2, 12.8), QPointF(10.2, 17.2));
+        p.drawLine(QPointF(13.8, 12.8), QPointF(13.8, 17.2));
     } else {                                                   // frequency: sine wave
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
@@ -287,6 +297,15 @@ public:
         if (const char *e = getenv("SYSTEMSTATUS_RANGE")) if (int i = range->findData(atoi(e)); i >= 0) { range->setCurrentIndex(i); range_ = atoi(e); }   // test hook
         connect(range, &QComboBox::currentIndexChanged, this, [this, range](int i) { range_ = range->itemData(i).toInt(); refresh(); });
         head->addWidget(range);
+        head->addSpacing(6);
+        clearBtn_ = new QPushButton("Clear history");
+        clearBtn_->setObjectName("range");   // same look as the other buttons
+        clearBtn_->setCursor(Qt::PointingHandCursor);
+        clearBtn_->setIcon(metricIcon(3));
+        clearBtn_->setIconSize(QSize(18, 18));
+        clearBtn_->setToolTip("Delete all recorded history, also the saved file");
+        connect(clearBtn_, &QPushButton::clicked, this, [this] { askClearHistory(); });
+        head->addWidget(clearBtn_);
         root->addLayout(head);
 
         auto *content = new QWidget;
@@ -393,6 +412,7 @@ public:
     QList<ChartWidget *> charts_;
     bool vis(const QWidget *w) const { return forceVis_ || (w->isVisible() && !w->visibleRegion().isEmpty()); }
     bool visC(const ChartWidget *c) const { return vis(c) || (c->mirror() && c->mirror()->isVisible()); }   // on the page, or expanded
+    QPushButton *clearBtn_ = nullptr;
     QWidget *expandHost_ = nullptr;
     PlotCell *expanded_ = nullptr;
     std::map<ChartWidget *, PlotCell *> twins_;
@@ -400,7 +420,22 @@ public:
     void prepareShot() { forceVis_ = true; scroll_->widget()->resize(1160, scroll_->widget()->sizeHint().height()); refresh(); }
     QPixmap shot() { forceVis_ = true; refresh(); QWidget *c = scroll_->widget(); c->resize(1160, c->sizeHint().height()); return c->grab(); }
 
-    void refreshMetricIcons() { for (int i = 0; i < metricBtns_.size(); i++) metricBtns_[i]->setIcon(metricIcon(i)); }   // after a theme change
+    void refreshMetricIcons() {   // after a theme change
+        for (int i = 0; i < metricBtns_.size(); i++) metricBtns_[i]->setIcon(metricIcon(i));
+        clearBtn_->setIcon(metricIcon(3));
+    }
+
+    // Set by main(): empties the history in memory and removes the saved file.
+    std::function<void()> clearHistory;
+    void askClearHistory() {
+        QMessageBox box(QMessageBox::Question, "Clear history", "Delete all recorded history?", QMessageBox::NoButton, this);
+        box.setInformativeText("The graphs start empty again, also after a restart. This cannot be undone.");
+        QPushButton *yes = box.addButton("Clear history", QMessageBox::DestructiveRole);
+        QPushButton *no = box.addButton("Cancel", QMessageBox::RejectRole);
+        box.setDefaultButton(no);
+        box.exec();
+        if (box.clickedButton() == yes && clearHistory) { clearHistory(); refresh(); }
+    }
 
     void tickTray(int tick) {
         if (tray_ && !shouldDraw() && tick % 10 == 0)
@@ -791,6 +826,11 @@ int main(int argc, char **argv) {
     saveTimer.start();
     QObject::connect(&app, &QCoreApplication::aboutToQuit, saveNow);
     MainWindow win(sampler, hist, ring);
+    win.clearHistory = [&] {
+        hist.init(hist.metrics());
+        ring.init(ring.threads());
+        if (!histPath.empty()) std::remove(histPath.c_str());
+    };
 
     if (pipe(g_sigPipe) == 0) {
         struct sigaction sa;

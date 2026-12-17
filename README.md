@@ -73,7 +73,12 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 * History: the last hour is kept in memory at 1 s resolution (30 s … 1 h views); 1 minute means for the last day (10 h and 24 h views) and
   10 minute means for the last month (1 week and 1 month views) are kept as well, and saved to `~/.local/share/systemstatus/history.bin`
   (about 3 MB, fixed size) every 30 minutes and when the app quits, so the long views survive a restart. Delete the file to start over.
-  Closing the window hides it to the tray (menu → *Quit* to exit), so history keeps recording.
+  The file is read again at the next start, also after a reboot, and recording continues from there; the **Clear history** button in the
+  header deletes the history (in memory and the file) after a confirmation.
+  Closing the window hides it to the tray (menu → *Quit* to exit), so history keeps recording. History is only recorded while the app runs:
+  to start it minimised at every login, run
+  `mkdir -p ~/.config/autostart && sed 's|^Exec=.*|Exec=systemstatus --minimized|' /usr/share/applications/systemstatus.desktop > ~/.config/autostart/systemstatus.desktop`
+  (or install with `./install.sh --autostart`).
 * Turbo Boost can be switched off permanently from the app (button) or terminal (key **T**). It asks for your password via polkit and writes
   `/etc/tmpfiles.d/systemstatus-no-turbo.conf`; switching it back on removes that file.
 * Intel temperatures use the `coretemp` driver; AMD `k10temp` is read as a single package sensor.

@@ -715,6 +715,25 @@ private:
                 row->addWidget(b);
             }
             row->addStretch();
+            // collapse / expand the per-core list under the plot (collapsed by default)
+            auto *coresBtn = new QToolButton;
+            coresBtn->setObjectName("coresBtn");
+            coresBtn->setText("Per-core details");
+            coresBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            coresBtn->setCheckable(true);
+            coresBtn->setAutoRaise(true);
+            coresBtn->setCursor(Qt::PointingHandCursor);
+            coresBtn->setToolTip("Show or hide the list of all cores below the plot");
+            const bool open = getenv("SYSTEMSTATUS_CORES") && atoi(getenv("SYSTEMSTATUS_CORES")) != 0;   // test hook
+            coresBtn->setChecked(open);
+            coresBtn->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            legend_->setVisible(open);
+            connect(coresBtn, &QToolButton::toggled, this, [this, coresBtn](bool on) {
+                legend_->setVisible(on);
+                coresBtn->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
+                if (on) refresh();   // fill the list right away instead of at the next tick
+            });
+            row->addWidget(coresBtn);
             connect(grp, &QButtonGroup::idClicked, this, [this](int id) { cpuMetric_ = id; refresh(); });
             v->addLayout(row);
         }
@@ -845,6 +864,8 @@ static void applyTheme(QApplication &app, bool dark) {
         QLabel { background:transparent; }
         QLabel#dim { color:@DIM@; }
         QLabel#plotTitle { font-weight:600; color:@FG@; }
+        QToolButton#coresBtn { background:transparent; border:0; font-size:13px; padding:3px 6px; color:@FG@; }
+        QToolButton#coresBtn:hover { color:@SELB@; }
         QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:@FG@; }
         QPushButton#range { background:@BTN@; border:1px solid @BTNB@; padding:5px 12px; border-radius:6px; color:@BTNT@; }
         QComboBox#range { background:@BTN@; border:1px solid @BTNB@; padding:4px 10px; border-radius:6px; color:@BTNT@; min-width:96px; }

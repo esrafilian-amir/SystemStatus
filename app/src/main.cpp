@@ -616,7 +616,14 @@ public:
             QColor col = Col::blue();
             switch (k) {
             case 0: c->setUnit("%"); c->setFixedY(100); col = Col::blue(); break;
-            case 1: c->setUnit("%"); c->setFixedY(100); col = Col::green(); break;
+            case 1: col = Col::green();
+                    if (g.memTotal) {   // the history keeps the percentage; show it as the amount of video memory
+                        const double totalGiB = double(g.memTotal) / 1073741824.0;
+                        for (float &x : v) x = float(double(x) / 100.0 * totalGiB);
+                        c->setUnit("GiB"); c->setFixedY(totalGiB);
+                        c->setYFormatter([](double x) { return QString("%1 GiB").arg(x, 0, 'f', x >= 10 ? 0 : 1); });
+                    } else { c->setUnit("%"); c->setFixedY(100); }
+                    break;
             case 2: c->setUnit("°C"); c->setMinTop(60); c->setMinY(25); col = Col::orange(); break;
             case 3: c->setUnit("%"); c->setFixedY(100); col = Col::cyan(); break;
             case 4: c->setUnit("W"); c->setMinTop(20); col = Col::yellow();

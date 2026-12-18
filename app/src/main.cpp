@@ -144,6 +144,32 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
         p.drawRoundedRect(QRectF(6.5, 9.5, 11, 11), 2.2, 2.2); // bin
         p.drawLine(QPointF(10.2, 12.8), QPointF(10.2, 17.2));
         p.drawLine(QPointF(13.8, 12.8), QPointF(13.8, 17.2));
+    } else if (kind == 4) {                                    // video memory: chip with pins
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(5, 6.5, 14, 11), 2.2, 2.2);
+        for (double x : {8.5, 12.0, 15.5}) { p.drawLine(QPointF(x, 3.2), QPointF(x, 6.5)); p.drawLine(QPointF(x, 17.5), QPointF(x, 20.8)); }
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawRoundedRect(QRectF(8.4, 10, 7.2, 4), 1.2, 1.2);
+    } else if (kind == 5) {                                    // fan: three blades in a ring
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(QPointF(12, 12), 9.3, 9.3);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        for (int i = 0; i < 3; i++) {
+            p.save();
+            p.translate(12, 12);
+            p.rotate(i * 120.0);
+            p.drawEllipse(QPointF(0, -4.6), 2.6, 4.2);
+            p.restore();
+        }
+        p.drawEllipse(QPointF(12, 12), 1.6, 1.6);
+    } else if (kind == 6) {                                    // power: lightning bolt
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawPolygon(QPolygonF({QPointF(13.5, 2), QPointF(5.5, 13.2), QPointF(11, 13.2), QPointF(10, 22), QPointF(18.5, 10.2), QPointF(13, 10.2)}));
     } else {                                                   // frequency: sine wave
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
@@ -254,6 +280,68 @@ private:
     PlotCell *cell_;
 };
 
+// One NVIDIA GPU: name and memory size, buttons to pick what the plot shows, the plot, and a one-line summary below it.
+class GpuBlock : public QWidget {
+public:
+    struct Metric { const char *button, *title; int icon; };
+    static const Metric *metrics() {   // order = the GPU's metrics in the history
+        static const Metric k[] = {{"Utilization", "utilization", 0}, {"VRAM", "video memory used", 4}, {"Temperature", "temperature", 1},
+                                   {"Fan", "fan speed", 5}, {"Power", "power draw", 6}, {"Clock", "graphics clock", 2}};
+        return k;
+    }
+    static constexpr int kCount = Sampler::kGpuMetrics;
+
+    GpuBlock(const GpuState &g, int idx) : idx_(idx) {
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(4);
+        name_ = QString::fromStdString(g.name);
+        auto *title = new QLabel(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2</span>").arg(name_, humanBytes(g.memTotal)));
+        title->setTextFormat(Qt::RichText);
+        v->addWidget(title);
+        auto *row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(6);
+        auto *grp = new QButtonGroup(this);
+        grp->setExclusive(true);
+        for (int i = 0; i < kCount; i++) {
+            auto *b = new QPushButton(metrics()[i].button);
+            b->setObjectName("range");
+            b->setCheckable(true);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setIcon(metricIcon(metrics()[i].icon));
+            b->setIconSize(QSize(18, 18));
+            if (i == 0) b->setChecked(true);
+            grp->addButton(b, i);
+            btns_.push_back(b);
+            row->addWidget(b);
+        }
+        row->addStretch();
+        connect(grp, &QButtonGroup::idClicked, this, [this](int id) { metric_ = id; if (onChange) onChange(); });
+        v->addLayout(row);
+        if (const char *e = getenv("SYSTEMSTATUS_GPU_METRIC")) { const int i = atoi(e); if (i > 0 && i < kCount) selectMetric(i); }   // test hook
+        chart_ = new ChartWidget("%");
+        cell_ = new PlotCell("", chart_);
+        v->addWidget(cell_);
+    }
+    int idx() const { return idx_; }
+    int metric() const { return metric_; }
+    ChartWidget *chart() { return chart_; }
+    PlotCell *cell() { return cell_; }
+    const QString &name() const { return name_; }
+    QPushButton *button(int i) { return btns_[i]; }
+    void refreshIcons() { for (int i = 0; i < kCount; i++) btns_[i]->setIcon(metricIcon(metrics()[i].icon)); }
+    void selectMetric(int i) { metric_ = i; btns_[i]->setChecked(true); }
+    std::function<void()> onChange;
+
+private:
+    int idx_, metric_ = 0;
+    QString name_;
+    QList<QPushButton *> btns_;
+    ChartWidget *chart_;
+    PlotCell *cell_;
+};
+
 class MainWindow : public QMainWindow {
 public:
     bool quitting = false;
@@ -313,6 +401,7 @@ public:
         cv->setContentsMargins(0, 4, 8, 8);
         cv->setSpacing(14);
         cv->addWidget(buildCpu());
+        if (!s_.gpus.empty()) cv->addWidget(buildGpus());
         cv->addWidget(buildTemp());
         cv->addWidget(buildMemNet());
         cv->addWidget(buildDisks());
@@ -329,6 +418,7 @@ public:
         // the plots to animate. (Not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget.)
         charts_ = {cCpu_, cTemp_, cFreq_, cMem_, cNet_};
         for (DiskBlock *b : blocks_) charts_.push_back(b->chart());
+        for (GpuBlock *b : gpuBlocks_) charts_.push_back(b->chart());
 
         // Expand icon on every plot: the plot fills the window (a twin chart that mirrors the data), Esc or the icon returns.
         expandHost_ = new QWidget;
@@ -356,6 +446,7 @@ public:
         addTwin(cMem_, pcMem_, "Memory and Swap");
         addTwin(cNet_, pcNet_, "Network");
         for (DiskBlock *b : blocks_) addTwin(b->chart(), b->cell(), "");
+        for (GpuBlock *b : gpuBlocks_) addTwin(b->chart(), b->cell(), b->name());
         new QShortcut(QKeySequence(Qt::Key_Escape), this, [this] { collapse(); });
         if (const char *e = getenv("SYSTEMSTATUS_EXPAND")) {   // test hook: start with plot number N expanded
             const size_t i = size_t(atoi(e));
@@ -423,6 +514,7 @@ public:
     void refreshMetricIcons() {   // after a theme change
         for (int i = 0; i < metricBtns_.size(); i++) metricBtns_[i]->setIcon(metricIcon(i));
         clearBtn_->setIcon(metricIcon(3));
+        for (GpuBlock *b : gpuBlocks_) b->refreshIcons();
     }
 
     // Set by main(): empties the history in memory and removes the saved file.
@@ -536,6 +628,44 @@ public:
                                 .arg(humanRate(s_.rxMBs), humanRate(s_.txMBs), humanBytes(s_.rxTotal), humanBytes(s_.txTotal)));
         }
 
+        // ---- GPUs
+        for (GpuBlock *b : gpuBlocks_) {
+            if (!visC(b->chart())) continue;
+            const GpuState &g = s_.gpus[b->idx()];
+            const int gm = s_.gpuMetric(b->idx());
+            const double cur[GpuBlock::kCount] = {g.util, g.memPct, g.tempC, g.fanPct, g.powerW, g.clockMHz};
+            for (int i = 0; i < GpuBlock::kCount; i++) b->button(i)->setEnabled(!std::isnan(cur[i]) || i == b->metric());   // not reported by this card
+            if (std::isnan(cur[b->metric()]) && b->metric() != 0 && !std::isnan(cur[0])) b->selectMetric(0);
+            const int k = b->metric();
+            ChartWidget *c = b->chart();
+            c->setMinY(0); c->setMinTop(0); c->setFixedY(0); c->setYFormatter(nullptr);
+            std::vector<float> v = fetch(gm + k);
+            QColor col = Col::blue();
+            switch (k) {
+            case 0: c->setUnit("%"); c->setFixedY(100); col = Col::blue(); break;
+            case 1: c->setUnit("%"); c->setFixedY(100); col = Col::green(); break;
+            case 2: c->setUnit("°C"); c->setMinTop(60); c->setMinY(25); col = Col::orange(); break;
+            case 3: c->setUnit("%"); c->setFixedY(100); col = Col::cyan(); break;
+            case 4: c->setUnit("W"); c->setMinTop(20); col = Col::yellow();
+                    if (!std::isnan(g.powerLimitW)) c->setFixedY(g.powerLimitW);
+                    c->setYFormatter([](double x) { return QString("%1 W").arg(x, 0, 'f', 0); }); break;
+            case 5: c->setUnit("GHz"); c->setMinTop(1.0); col = Col::pink();
+                    for (float &x : v) x /= 1000.0f;   // MHz -> GHz
+                    c->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); break;
+            }
+            twins_[c]->setTitle(QString("<b>%1</b> &nbsp;<span style='color:#9a9aa2'>%2</span>").arg(b->name(), GpuBlock::metrics()[k].title));
+            c->setSeries({{GpuBlock::metrics()[k].title, col, true, std::move(v)}}, now, step);
+            auto num = [](double x, int dec, const char *unit) { return QString("%1 %2").arg(x, 0, 'f', dec).arg(unit); };
+            QStringList parts;
+            if (!std::isnan(g.util)) parts << QString("GPU %1").arg(num(g.util, 0, "%"));
+            if (!std::isnan(g.memPct)) parts << QString("VRAM %1 of %2 (%3)").arg(humanBytes(g.memUsed), humanBytes(g.memTotal), num(g.memPct, 0, "%"));
+            if (!std::isnan(g.tempC)) parts << num(g.tempC, 0, "°C");
+            if (!std::isnan(g.fanPct)) parts << QString("Fan %1").arg(num(g.fanPct, 0, "%"));
+            if (!std::isnan(g.powerW)) parts << (std::isnan(g.powerLimitW) ? num(g.powerW, 0, "W") : QString("%1 of %2").arg(num(g.powerW, 0, "W"), num(g.powerLimitW, 0, "W")));
+            if (!std::isnan(g.clockMHz)) parts << num(g.clockMHz, 0, "MHz");
+            b->cell()->setText(parts.join(" &nbsp;·&nbsp; "));
+        }
+
         // ---- disks
         for (DiskBlock *b : blocks_) {
             if (!visC(b->chart())) continue;
@@ -563,6 +693,18 @@ private:
     QPushButton *turboBtn_ = nullptr;
     int turboState_ = -1;
     std::vector<DiskBlock *> blocks_;
+    std::vector<GpuBlock *> gpuBlocks_;
+
+    QWidget *buildGpus() {
+        auto *g = new ReflowGrid(640);
+        for (size_t i = 0; i < s_.gpus.size(); i++) {
+            auto *b = new GpuBlock(s_.gpus[i], int(i));
+            b->onChange = [this] { refresh(); };
+            gpuBlocks_.push_back(b);
+            g->addCell(b);
+        }
+        return new Section("Graphics (NVIDIA)", g);
+    }
 
     QWidget *buildCpu() {
         auto *w = new QWidget;
@@ -808,7 +950,7 @@ int main(int argc, char **argv) {
 
     Sampler sampler;
     History hist;
-    hist.init(sampler.metricCount());
+    hist.init(sampler.metricCount(), Sampler::kGpuMetrics * int(sampler.gpus.size()));
 
     UsageRing ring;
     ring.init(int(sampler.threads.size()));
@@ -830,7 +972,7 @@ int main(int argc, char **argv) {
     QObject::connect(&app, &QCoreApplication::aboutToQuit, saveNow);
     MainWindow win(sampler, hist, ring);
     win.clearHistory = [&] {
-        hist.init(hist.metrics());
+        hist.init(hist.metrics(), hist.gpuMetrics());
         ring.init(ring.threads());
         if (!histPath.empty()) std::remove(histPath.c_str());
     };

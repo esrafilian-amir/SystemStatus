@@ -68,8 +68,9 @@ inline bool readVec(FILE *f, std::vector<T> &v) { return fread(v.data(), sizeof(
 // Every scalar metric (CPU average, memory, network, disks ...) as float, one value per slot.
 class History {
 public:
-    void init(int metrics) {
+    void init(int metrics, int gpuMetrics = 0) {
         m_ = metrics;
+        gpuM_ = gpuMetrics;
         for (int t = 0; t < hist::kTiers; t++) {
             stamp_[t].assign(hist::kSlots[t], 0);
             val_[t].assign(size_t(m_) * hist::kSlots[t], NAN);
@@ -79,6 +80,7 @@ public:
         }
     }
     int metrics() const { return m_; }
+    int gpuMetrics() const { return gpuM_; }   // the last gpuMetrics() metrics belong to GPUs
 
     void add(time_t now, const std::vector<float> &v) {
         for (int t = 0; t < hist::kTiers; t++) {
@@ -110,10 +112,15 @@ public:
     }
 
     bool saveTier(FILE *f, int t) const { return hist::writeVec(f, stamp_[t]) && hist::writeVec(f, val_[t]); }
-    bool loadTier(FILE *f, int t) { return hist::readVec(f, stamp_[t]) && hist::readVec(f, val_[t]); }
+    // fileMetrics < metrics(): a file written when fewer metrics existed. Values are stored metric by metric, so the old ones are
+    // simply the first part of the array and the new (GPU) metrics stay empty.
+    bool loadTier(FILE *f, int t, int fileMetrics = -1) {
+        if (fileMetrics < 0) fileMetrics = m_;
+        return hist::readVec(f, stamp_[t]) && fread(val_[t].data(), sizeof(float), size_t(fileMetrics) * hist::kSlots[t], f) == size_t(fileMetrics) * hist::kSlots[t];
+    }
 
 private:
-    int m_ = 0;
+    int m_ = 0, gpuM_ = 0;
     std::vector<uint32_t> stamp_[hist::kTiers];
     std::vector<float> val_[hist::kTiers];   // val_[tier][metric * slots + slot]
     std::vector<double> sum_[hist::kTiers];  // open coarse slot: running sums and counts per metric
@@ -208,7 +215,8 @@ private:
 };
 
 // All tiers go to one file, so every view (also the last minute) continues after a restart; slots older than their tier's span
-// are recognised as stale and ignored. Layout: header, the two coarse tiers (version 1), then the live 1 s tier (version 2).
+// are recognised as stale and ignored. Layout: header, the two coarse tiers (version 1), then the live 1 s tier (version 2); version 3
+// adds the number of GPU metrics to the header (a file from before GPUs were recorded is still read: its metrics come first).
 // The layout (metric and thread counts) is checked on load; a file from another machine or layout is ignored.
 // Written to a temporary file first, then renamed into place.
 namespace hist {
@@ -216,10 +224,11 @@ struct FileHeader {
     char magic[8];
     uint32_t version, metrics, threads, slots1, slots2, bucket1, bucket2;
 };
+struct FileHeaderExt { uint32_t gpuMetrics; };   // follows FileHeader in version 3 files
 inline FileHeader headerFor(const History &h, const UsageRing &r) {
     FileHeader fh;
     memcpy(fh.magic, "SSHIST01", 8);
-    fh.version = 2; fh.metrics = uint32_t(h.metrics()); fh.threads = uint32_t(r.threads());
+    fh.version = 3; fh.metrics = uint32_t(h.metrics()); fh.threads = uint32_t(r.threads());
     fh.slots1 = kSlots[1]; fh.slots2 = kSlots[2]; fh.bucket1 = kBucket[1]; fh.bucket2 = kBucket[2];
     return fh;
 }
@@ -230,7 +239,8 @@ inline bool saveHistory(const std::string &path, const History &h, const UsageRi
     FILE *f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     const hist::FileHeader fh = hist::headerFor(h, r);
-    bool ok = fwrite(&fh, sizeof fh, 1, f) == 1 && h.saveTier(f, 1) && h.saveTier(f, 2) && r.saveTier(f, 1) && r.saveTier(f, 2)
+    const hist::FileHeaderExt ext{uint32_t(h.gpuMetrics())};
+    bool ok = fwrite(&fh, sizeof fh, 1, f) == 1 && fwrite(&ext, sizeof ext, 1, f) == 1 && h.saveTier(f, 1) && h.saveTier(f, 2) && r.saveTier(f, 1) && r.saveTier(f, 2)
               && h.saveTier(f, 0) && r.saveTier(f, 0);
     ok = (fclose(f) == 0) && ok;
     if (!ok || rename(tmp.c_str(), path.c_str()) != 0) { remove(tmp.c_str()); return false; }
@@ -243,14 +253,22 @@ inline bool loadHistory(const std::string &path, History &h, UsageRing &r) {
     if (!f) return false;
     const hist::FileHeader want = hist::headerFor(h, r);
     hist::FileHeader got;
-    bool ok = fread(&got, sizeof got, 1, f) == 1 && (got.version == 1 || got.version == 2);
-    const uint32_t version = got.version;
-    got.version = want.version;   // a version 1 file (coarse tiers only) is still read
-    ok = ok && memcmp(&got, &want, sizeof got) == 0
-         && h.loadTier(f, 1) && h.loadTier(f, 2) && r.loadTier(f, 1) && r.loadTier(f, 2)
-         && (version < 2 || (h.loadTier(f, 0) && r.loadTier(f, 0)));
+    hist::FileHeaderExt ext{0};
+    bool ok = fread(&got, sizeof got, 1, f) == 1 && got.version >= 1 && got.version <= 3;
+    const uint32_t version = ok ? got.version : 0;
+    if (ok && version >= 3) ok = fread(&ext, sizeof ext, 1, f) == 1;
+    // Files before version 3 hold no GPU metrics: they match if the machine has the same threads and disks, and are loaded into
+    // the front of the (now larger) arrays. From version 3 on the metric count must be exactly the same.
+    const uint32_t fileMetrics = got.metrics;
+    const bool older = ok && version < 3 && fileMetrics + uint32_t(h.gpuMetrics()) == want.metrics;
+    got.version = want.version;
+    if (older) got.metrics = want.metrics;
+    ok = ok && memcmp(&got, &want, sizeof got) == 0 && (older || ext.gpuMetrics == uint32_t(h.gpuMetrics()));
+    const int fm = older ? int(fileMetrics) : -1;
+    ok = ok && h.loadTier(f, 1, fm) && h.loadTier(f, 2, fm) && r.loadTier(f, 1) && r.loadTier(f, 2)
+         && (version < 2 || (h.loadTier(f, 0, fm) && r.loadTier(f, 0)));
     if (ok) { char extra; ok = fread(&extra, 1, 1, f) == 0; }   // trailing bytes: not our file
     fclose(f);
-    if (!ok) { h.init(h.metrics()); r.init(r.threads()); }
+    if (!ok) { h.init(h.metrics(), h.gpuMetrics()); r.init(r.threads()); }
     return ok;
 }

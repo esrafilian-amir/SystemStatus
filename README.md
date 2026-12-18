@@ -4,7 +4,7 @@
 
 **Version 1.0** (see `VERSION`; `systemstatus-tui --version` and `systemstatus --version` print it)
 
-Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **memory**, **network** and **disks**
+Lightweight live monitor for Linux: **CPU** (per-thread usage, temperature, frequency), **NVIDIA GPUs** (utilization, video memory, temperature, fan, power, clock), **memory**, **network** and **disks**
 (read/write MB/s, active time, capacity, temperature), with smooth, scrolling graphs for any range from 30 seconds to 1 month (drop-down at the top right). The icon in the corner of each graph expands it to the full window; **Esc** or the icon goes back.
 
 * `systemstatus` – "System Status", a native Qt 6 window that follows the desktop dark/light theme, with a switchable top plot (usage / temperature / frequency) and a mean line, drawn by hand (no QtCharts/QML/OpenGL). Light on resources: about 18 MB of private memory (including a full hour of history for 96 threads), no leaks (checked with the address/leak/undefined-behaviour sanitizers), ~0.4% of one core when hidden in the system tray, and roughly 10–15% of one core while the window is open and animating on a 96-thread machine (less on smaller CPUs).
@@ -72,7 +72,7 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 
 * History: the last hour is kept at 1 s resolution (30 s … 1 h views), 1 minute means for the last day (10 h and 24 h views) and
   10 minute means for the last month (1 week and 1 month views). All of it is saved to `~/.local/share/systemstatus/history.bin`
-  (about 5 MB for a 96-thread machine, fixed size) every 30 minutes and when the app quits, so every view continues after a restart
+  (about 5–6 MB for a 96-thread machine with two GPUs, fixed size) every 30 minutes and when the app quits, so every view continues after a restart
   (the time the app was closed shows as a gap). Delete the file to start over.
   The file is read again at the next start, also after a reboot, and recording continues from there; the **Clear history** button in the
   header deletes the history (in memory and the file) after a confirmation.
@@ -82,6 +82,7 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
   (or install with `./install.sh --autostart`).
 * Turbo Boost can be switched off permanently from the app (button) or terminal (key **T**). It asks for your password via polkit and writes
   `/etc/tmpfiles.d/systemstatus-no-turbo.conf`; switching it back on removes that file.
+* NVIDIA GPUs are read through NVML (`libnvidia-ml.so.1`, part of the NVIDIA driver; nothing to install). It is loaded at run time, so on a machine without an NVIDIA driver the Graphics section simply does not appear. Each GPU has a plot with buttons for utilization, VRAM, temperature, fan, power and clock; a button is greyed out when the card does not report that value (some do not report power or fan). AMD and Intel GPUs are not supported yet.
 * Intel temperatures use the `coretemp` driver; AMD `k10temp` is read as a single package sensor.
 * NVMe temperatures work out of the box. SATA drive temperatures need the `drivetemp` kernel module: `sudo modprobe drivetemp`.
 
@@ -93,7 +94,8 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 | `SYSTEMSTATUS_DELAY_MS` | Display buffer in milliseconds (default 500): the plots run this far behind real time so late samples never leave a gap |
 | `SYSTEMSTATUS_THEME` | `light` or `dark`: override the desktop theme |
 | `SYSTEMSTATUS_RANGE`, `SYSTEMSTATUS_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600, 36000, 86400, 604800, 2592000) or top plot (0 usage, 1 temperature, 2 frequency) |
+| `SYSTEMSTATUS_GPU_METRIC` | Start the GPU plots on a metric (0 utilization, 1 VRAM, 2 temperature, 3 fan, 4 power, 5 clock) |
 | `SYSTEMSTATUS_HISTORY_FILE` | Use this file for the saved history (default `~/.local/share/systemstatus/history.bin`; screenshot runs use none unless this is set) |
-| `SYSTEMSTATUS_EXPAND` | Start with plot number N expanded (0 = CPU, 1 = temperature, 2 = frequency, 3 = memory, 4 = network, then the disks) |
+| `SYSTEMSTATUS_EXPAND` | Start with plot number N expanded (0 = CPU, 1 = temperature, 2 = frequency, 3 = memory, 4 = network, then the disks, then the GPUs) |
 | `SYSTEMSTATUS_SHOT=/path/prefix` | Save screenshots (`-window.png`, `-full.png`) after 20 s and quit (used for testing; runs next to a normal instance) |
 | `SYSTEMSTATUS_SHOT_SECS`, `SYSTEMSTATUS_SHOT_SIZE` | With `SYSTEMSTATUS_SHOT`: seconds to wait before the capture (default 20) and window size, for example `1900x1310` |

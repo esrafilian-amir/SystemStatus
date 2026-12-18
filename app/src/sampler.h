@@ -15,6 +15,7 @@
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
+#include "gpu.h"
 
 struct SysFile {
     int fd = -1;
@@ -122,6 +123,7 @@ public:
     std::vector<ThreadState> threads;
     std::vector<Sensor> sensors;
     std::vector<DiskState> disks;
+    std::vector<GpuState> gpus;   // NVIDIA, empty when there is no driver
     std::string cpuModel;
     double tmaxC = 94, maxFreqMHz = 0, baseFreqMHz = 0, minFreqMHz = 0, curMaxFreqMHz = 0;
     int sockets = 1;
@@ -136,13 +138,16 @@ public:
     Sampler() {
         initCpu();
         initDisks();
+        gpus = nvml_.open();
         refreshMounts();
         sample();  // primes counters
     }
 
-    int metricCount() const { return kBaseMetrics + 4 * int(disks.size()); }
+static constexpr int kGpuMetrics = 6;   // per GPU: utilisation %, memory used %, temperature, fan %, power W, clock MHz
+    int metricCount() const { return kBaseMetrics + 4 * int(disks.size()) + kGpuMetrics * int(gpus.size()); }
+    int gpuMetric(int gpu) const { return kBaseMetrics + 4 * int(disks.size()) + kGpuMetrics * gpu; }
 
-    // Order must match History layout: 6 CPU metrics, then (busy, read, write, temp) per disk.
+    // Order must match History layout: the CPU / memory / network metrics, then (busy, read, write, temp) per disk, then (utilisation, memory %, temp, fan %, power W, clock MHz) per GPU.
     void metrics(std::vector<float> &out) const {
         out.assign(metricCount(), NAN);
         out[0] = float(avgTemp); out[1] = float(maxTemp);
@@ -153,6 +158,11 @@ public:
             int b = kBaseMetrics + 4 * int(i);
             out[b] = float(disks[i].busy); out[b + 1] = float(disks[i].readMBs);
             out[b + 2] = float(disks[i].writeMBs); out[b + 3] = float(disks[i].tempC);
+        }
+        for (size_t i = 0; i < gpus.size(); i++) {
+            const int b = gpuMetric(int(i));
+            out[b] = float(gpus[i].util); out[b + 1] = float(gpus[i].memPct); out[b + 2] = float(gpus[i].tempC);
+            out[b + 3] = float(gpus[i].fanPct); out[b + 4] = float(gpus[i].powerW); out[b + 5] = float(gpus[i].clockMHz);
         }
     }
 
@@ -179,10 +189,12 @@ public:
         sampleDisks(dt);
         sampleMem();
         sampleNet(dt);
+        for (GpuState &g : gpus) nvml_.sample(g);
         if (++mountTick_ >= 15) { mountTick_ = 0; refreshMounts(); }
     }
 
 private:
+    Nvml nvml_;
     SysFile procStat_, meminfo_, netdev_;
     uint64_t pRx_ = 0, pTx_ = 0;
     bool netPrimed_ = false;

@@ -18,7 +18,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 add_executable(systemstatus src/main.cpp src/sampler.h src/history.h src/widgets.h)
 target_compile_definitions(systemstatus PRIVATE APP_VERSION="${APP_VER}")
-target_link_libraries(systemstatus PRIVATE Qt6::Widgets)
+target_link_libraries(systemstatus PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
 target_link_options(systemstatus PRIVATE -Wl,--as-needed -Wl,--gc-sections)
 
 install(TARGETS systemstatus RUNTIME DESTINATION bin)

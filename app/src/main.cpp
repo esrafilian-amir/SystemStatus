@@ -772,6 +772,9 @@ static void applyTheme(QApplication &app, bool dark) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--version") || !strcmp(argv[i], "-V")) { puts("System Status " APP_VERSION); return 0; }   // before any GUI start-up
+    // On X11, Qt's XInput2 path loses the mouse wheel after the mouse is re-plugged (USB hub or KVM switch re-attaching it)
+    // until the app is restarted. Plain X mouse events do not have that problem; set before the platform plugin loads.
+    if (!qEnvironmentVariableIsSet("QT_XCB_NO_XI2")) qputenv("QT_XCB_NO_XI2", "1");
     QApplication app(argc, argv);
     const QPalette sysPalette = app.palette();
     app.setApplicationName("systemstatus");

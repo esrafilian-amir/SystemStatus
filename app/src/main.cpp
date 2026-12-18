@@ -215,7 +215,7 @@ static QString humanSize10(uint64_t b) {  // decimal, like the drive label
 
 class Section : public QWidget {
 public:
-    Section(const QString &title, QWidget *content) {
+    Section(const QString &title, QWidget *content, bool open = true) {
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(6);
@@ -223,9 +223,9 @@ public:
         btn->setObjectName("sec");
         btn->setText(title);
         btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        btn->setArrowType(Qt::DownArrow);
+        btn->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         btn->setCheckable(true);
-        btn->setChecked(true);
+        btn->setChecked(open);
         btn->setAutoRaise(true);
         btn->setCursor(Qt::PointingHandCursor);
         connect(btn, &QToolButton::toggled, this, [btn, content](bool on) {
@@ -234,6 +234,7 @@ public:
         });
         v->addWidget(btn);
         v->addWidget(content);
+        content->setVisible(open);   // after it has a parent: showing a parentless widget would pop it up as a window
     }
 };
 
@@ -401,6 +402,7 @@ public:
         cv->setContentsMargins(0, 4, 8, 8);
         cv->setSpacing(14);
         cv->addWidget(buildCpu());
+        cv->addWidget(buildCores());
         if (!s_.gpus.empty()) cv->addWidget(buildGpus());
         cv->addWidget(buildMemNet());
         cv->addWidget(buildDisks());
@@ -715,31 +717,17 @@ private:
                 row->addWidget(b);
             }
             row->addStretch();
-            // collapse / expand the per-core list under the plot (collapsed by default)
-            auto *coresBtn = new QToolButton;
-            coresBtn->setObjectName("coresBtn");
-            coresBtn->setText("Per-core details");
-            coresBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-            coresBtn->setCheckable(true);
-            coresBtn->setAutoRaise(true);
-            coresBtn->setCursor(Qt::PointingHandCursor);
-            coresBtn->setToolTip("Show or hide the list of all cores below the plot");
-            const bool open = getenv("SYSTEMSTATUS_CORES") && atoi(getenv("SYSTEMSTATUS_CORES")) != 0;   // test hook
-            coresBtn->setChecked(open);
-            coresBtn->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-            legend_->setVisible(open);
-            connect(coresBtn, &QToolButton::toggled, this, [this, coresBtn](bool on) {
-                legend_->setVisible(on);
-                coresBtn->setArrowType(on ? Qt::DownArrow : Qt::RightArrow);
-                if (on) refresh();   // fill the list right away instead of at the next tick
-            });
-            row->addWidget(coresBtn);
             connect(grp, &QButtonGroup::idClicked, this, [this](int id) { cpuMetric_ = id; refresh(); });
             v->addLayout(row);
         }
         v->addWidget(cCpu_);
-        v->addWidget(legend_);
         return new Section("CPU", w);
+    }
+
+    // The list of every core (usage, temperature, frequency) is its own section, folded by default.
+    QWidget *buildCores() {
+        const bool open = getenv("SYSTEMSTATUS_CORES") && atoi(getenv("SYSTEMSTATUS_CORES")) != 0;   // test hook
+        return new Section("Per-core details", legend_, open);
     }
 
     QWidget *buildMemNet() {
@@ -864,8 +852,6 @@ static void applyTheme(QApplication &app, bool dark) {
         QLabel { background:transparent; }
         QLabel#dim { color:@DIM@; }
         QLabel#plotTitle { font-weight:600; color:@FG@; }
-        QToolButton#coresBtn { background:transparent; border:0; font-size:13px; padding:3px 6px; color:@FG@; }
-        QToolButton#coresBtn:hover { color:@SELB@; }
         QToolButton#sec { background:transparent; border:0; font-size:15px; font-weight:bold; padding:2px 4px; color:@FG@; }
         QPushButton#range { background:@BTN@; border:1px solid @BTNB@; padding:5px 12px; border-radius:6px; color:@BTNT@; }
         QComboBox#range { background:@BTN@; border:1px solid @BTNB@; padding:4px 10px; border-radius:6px; color:@BTNT@; min-width:96px; }

@@ -40,9 +40,10 @@ Recommends: pkexec
 Installed-Size: $size
 Maintainer: esrafilian-amir <esrafilian-amir@users.noreply.github.com>
 Homepage: https://github.com/esrafilian-amir/SystemStatus
-Description: Lightweight live system monitor (CPU, memory, network, disks)
- System Status shows per-thread CPU usage, temperature and frequency, memory,
- network and disk activity as smooth live graphs, with a Turbo Boost switch.
+Description: Lightweight live system monitor (CPU, GPU, memory, network, disks)
+ System Status shows per-thread CPU usage, temperature and frequency, NVIDIA GPU
+ load, video memory and temperature, memory, network and disk activity as smooth
+ live graphs, with a Turbo Boost switch.
  It is written in C++ with Qt 6 and uses very little CPU and memory.
  Also installs "systemstatus-tui", a terminal version, and "systemstatus-update",
  which installs newer releases from GitHub.

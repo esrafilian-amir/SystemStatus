@@ -87,7 +87,6 @@ public:
     void setUnit(const QString &u) { if (u != unit_) holdTop_ = 0; unit_ = u; if (mirror_) mirror_->setUnit(u); }
     void setMinTop(double v) { minTop_ = v; if (mirror_) mirror_->setMinTop(v); }
     void setMinY(double v) { if (v != loY_) holdTop_ = 0; loY_ = v; if (mirror_) mirror_->setMinY(v); }   // axis starts here instead of 0 (e.g. 25 degC for temperatures)
-    void setDecimals(int d) { dec_ = d; if (mirror_) mirror_->setDecimals(d); }
     void setYFormatter(std::function<QString(double)> f) { fmt_ = f; if (mirror_) mirror_->setYFormatter(std::move(f)); }
 
     // The expand icon in the plot's corner: click calls f (the window expands or collapses this chart).
@@ -97,7 +96,7 @@ public:
     void setMirror(ChartWidget *m) {
         mirror_ = m;
         if (!m) return;
-        m->setUnit(unit_); m->setFixedY(fixedHi_); m->setMinTop(minTop_); m->setMinY(loY_); m->setDecimals(dec_); m->setYFormatter(fmt_);
+        m->setUnit(unit_); m->setFixedY(fixedHi_); m->setMinTop(minTop_); m->setMinY(loY_); m->setYFormatter(fmt_);
     }
 
     void setSeries(std::vector<Series> s, time_t end, int step) {
@@ -130,7 +129,7 @@ protected:
         plot_ = QRect(L, T, width() - L - R, height() - T - B);
         if (plot_.width() < 20 || plot_.height() < 20) return;
         const int W = plot_.width();
-bool rerendered = false;
+        bool rerendered = false;
         if (dirty_ || content_.isNull() || contentSize_ != plot_.size() || contentDark_ != Col::g_dark || decor_.size() != size()) { renderContent(sec, L, R, compact); rerendered = true; }
 
         // the plot itself: a window onto the pre-rendered content, slid sideways by the time since the last sample
@@ -267,19 +266,19 @@ bool rerendered = false;
         for (size_t s = 0; s < series_.size(); s++) {
             std::vector<QPointF> pts;
             auto flush = [&]() {
-                const int n = int(pts.size());
-                if (n == 1) {
+                const int np = int(pts.size());
+                if (np == 1) {
                     p.setPen(Qt::NoPen);
                     p.setBrush(series_[s].color);
                     p.drawEllipse(pts[0], 1.8, 1.8);
-                } else if (n >= 2 && many) {
+                } else if (np >= 2 && many) {
                     // cheap smooth line: Catmull-Rom sampled 3x per segment, drawn as one cosmetic polyline
                     QPolygonF poly;
                     // chords of about 2.5 px: long segments (short time ranges) get many sub-points, so curves look round, not angular
                     const int sub = std::max(3, std::min(24, int(std::ceil((pts[1].x() - pts[0].x()) / 2.5))));
-                    poly.reserve(n * sub);
-                    for (int i = 0; i < n - 1; i++) {
-                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, n - 1)];
+                    poly.reserve(np * sub);
+                    for (int i = 0; i < np - 1; i++) {
+                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, np - 1)];
                         for (int k = 0; k < sub; k++) {
                             double t = double(k) / sub, t2 = t * t, t3 = t2 * t;
                             double x = 0.5 * ((2 * p1.x()) + (-p0.x() + p2.x()) * t + (2 * p0.x() - 5 * p1.x() + 4 * p2.x() - p3.x()) * t2 + (-p0.x() + 3 * p1.x() - 3 * p2.x() + p3.x()) * t3);
@@ -292,11 +291,11 @@ bool rerendered = false;
                     pen.setCosmetic(true);
                     p.setPen(pen);
                     p.drawPolyline(poly);
-                } else if (n >= 2) {
+                } else if (np >= 2) {
                     QPainterPath path;
                     path.moveTo(pts[0]);
-                    for (int i = 0; i < n - 1; i++) {
-                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, n - 1)];
+                    for (int i = 0; i < np - 1; i++) {
+                        const QPointF &p0 = pts[std::max(i - 1, 0)], &p1 = pts[i], &p2 = pts[i + 1], &p3 = pts[std::min(i + 2, np - 1)];
                         QPointF c1 = p1 + (p2 - p0) / 6.0, c2 = p2 - (p3 - p1) / 6.0;
                         c1.setY(std::min(bottom, std::max(top, c1.y())));
                         c2.setY(std::min(bottom, std::max(top, c2.y())));
@@ -406,7 +405,6 @@ bool rerendered = false;
                 p.drawText(QRect(plot_.right() + 6, y - 8, R - 6, 16), Qt::AlignLeft | Qt::AlignVCenter, (i == 0 && loY_ <= 0) ? QString("0") : yText(loY_ + (ymax - loY_) * i / 4.0));
             }
         }
-
     }
 
     int scrollOffset() const {
@@ -447,7 +445,7 @@ bool rerendered = false;
         const size_t maxLines = 12;
         for (size_t s = 0; s < series_.size() && s < maxLines; s++) {
             const float v = idx < int(series_[s].data.size()) ? series_[s].data[idx] : float(NAN);
-            tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (series_[s].secondary ? QString("%1 %").arg(v, 0, 'f', 0) : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', dec_).arg(unit_))));
+            tip += QString("\n%1: %2").arg(series_[s].name, std::isnan(v) ? QString("–") : (series_[s].secondary ? QString("%1 %").arg(v, 0, 'f', 0) : (fmt_ ? fmt_(v) : QString("%1 %2").arg(v, 0, 'f', 1).arg(unit_))));
         }
         if (series_.size() > maxLines) tip += QString("\n… %1 more").arg(series_.size() - maxLines);
         QToolTip::showText(e->globalPosition().toPoint() + QPoint(14, 14), tip, this);
@@ -459,7 +457,7 @@ private:
     std::vector<Series> series_;
     std::function<QString(double)> fmt_;
     time_t end_ = 0;
-    int step_ = 1, dec_ = 1, hoverX_ = -1, hoverY_ = -1;
+    int step_ = 1, hoverX_ = -1, hoverY_ = -1;
     double fixedHi_ = 0, minTop_ = 1, ymax_ = 1, loY_ = 0;
     double holdTop_ = 0;       // y-axis top kept between renders (see renderContent)
     long long holdKey_ = 0;
@@ -539,62 +537,6 @@ private:
     double warm_ = 66, hot_ = 80, crit_ = 89, base_ = 0;
     static int colsFor(int w) { return std::max(1, w / 240); }
     int rowsFor(int w) const { return std::max(1, (int(use_.size()) + colsFor(w) - 1) / colsFor(w)); }
-};
-
-// Capacity bar with percentage inside.
-class UsageBar : public QWidget {
-public:
-    explicit UsageBar(QWidget *parent = nullptr) : QWidget(parent) { setFixedHeight(16); }
-    void setValue(double frac, const QString &label) {
-        if (frac == frac_ && label == label_) return;
-        frac_ = frac; label_ = label;
-        update();
-    }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        QRectF r = rect().adjusted(0.5, 0.5, -0.5, -0.5);
-        p.setPen(Qt::NoPen);
-        p.setBrush(Col::plotBg());
-        p.drawRoundedRect(r, 4, 4);
-        if (frac_ >= 0) {
-            QColor c = frac_ >= 0.95 ? QColor(0xff, 0x3b, 0x30) : frac_ >= 0.85 ? QColor(0xff, 0x87, 0x00) : frac_ >= 0.70 ? Col::yellow() : Col::green();
-            p.setBrush(c);
-            p.drawRoundedRect(QRectF(r.left(), r.top(), std::max(8.0, r.width() * frac_), r.height()), 4, 4);
-        }
-        QFont f = font();
-        f.setPixelSize(10);
-        f.setBold(true);
-        p.setFont(f);
-        p.setPen(frac_ > 0.45 ? QColor(0x10, 0x12, 0x16) : (frac_ >= 0 ? Col::text() : Col::dim()));
-        p.drawText(r.adjusted(6, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, label_);
-    }
-private:
-    double frac_ = -2;
-    QString label_;
-};
-
-// Small arrow / dot icons used next to the statistics (like System Monitor).
-class IconWidget : public QWidget {
-public:
-    enum Kind { Down, Up, Dot };
-    IconWidget(Kind k, QColor c, QWidget *parent = nullptr) : QWidget(parent), kind_(k), col_(c) { setFixedSize(40, 40); }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        p.setPen(Qt::NoPen);
-        p.setBrush(col_);
-        if (kind_ == Dot) { p.drawEllipse(QPointF(20, 20), 7, 7); return; }
-        QPolygonF a;
-        if (kind_ == Down) a << QPointF(12, 4) << QPointF(28, 4) << QPointF(28, 18) << QPointF(36, 18) << QPointF(20, 36) << QPointF(4, 18) << QPointF(12, 18);
-        else a << QPointF(12, 36) << QPointF(28, 36) << QPointF(28, 22) << QPointF(36, 22) << QPointF(20, 4) << QPointF(4, 22) << QPointF(12, 22);
-        p.drawPolygon(a);
-    }
-private:
-    Kind kind_;
-    QColor col_;
 };
 
 // Grid whose column count follows the available width (cells wrap horizontally and stack vertically).

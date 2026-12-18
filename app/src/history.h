@@ -255,7 +255,7 @@ inline bool loadHistory(const std::string &path, History &h, UsageRing &r) {
     FILE *f = fopen(path.c_str(), "rb");
     if (!f) return false;
     const hist::FileHeader want = hist::headerFor(h, r);
-    hist::FileHeader got;
+    hist::FileHeader got{};
     hist::FileHeaderExt ext{0};
     bool ok = fread(&got, sizeof got, 1, f) == 1 && got.version >= 1 && got.version <= 3;
     const uint32_t version = ok ? got.version : 0;

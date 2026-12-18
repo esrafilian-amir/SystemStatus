@@ -18,6 +18,9 @@ struct GpuState {
 
 class Nvml {
 public:
+    Nvml() = default;
+    Nvml(const Nvml &) = delete;             // owns the loaded library
+    Nvml &operator=(const Nvml &) = delete;
     ~Nvml() {
         if (lib_) { if (shutdown_) shutdown_(); dlclose(lib_); }
     }

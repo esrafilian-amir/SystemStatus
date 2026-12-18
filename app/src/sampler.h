@@ -85,6 +85,9 @@ inline std::string baseName(const std::string &p) {
     return i == std::string::npos ? p : p.substr(i + 1);
 }
 
+// Difference of two ever-growing kernel counters; 0 if the counter went backwards (device reset, CPU re-plugged).
+inline uint64_t counterDelta(uint64_t now, uint64_t before) { return now >= before ? now - before : 0; }
+
 inline double monoNow() {
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -112,21 +115,25 @@ struct DiskState {
     bool primed = false;
     double readMBs = 0, writeMBs = 0, busy = 0, tempC = NAN, respMs = 0;
     uint64_t pRio = 0, pRms = 0, pWio = 0, pWms = 0;
-    uint64_t usedBytes = 0, totalBytes = 0, totalRead = 0, totalWritten = 0;
+    uint64_t usedBytes = 0, totalBytes = 0;
     std::vector<std::string> mounts;
-    double usedFrac() const { return totalBytes ? double(usedBytes) / double(totalBytes) : -1.0; }
 };
 
 class Sampler {
 public:
-    static constexpr int kBaseMetrics = 10;  // temp avg, temp max, socket0, socket1, usage, freq, mem%, swap%, net rx, net tx
+    // Layout of the scalar history (shared by the writer here and the readers in the window). The numbers are stored in the
+    // history file, so the order must not change: the CPU / memory / network metrics, then kPerDisk per disk, then kGpuMetrics per GPU.
+    enum Metric { TempAvg, TempMax, TempSock0, TempSock1, CpuUsage, AvgFreq, MemPct, SwapPct, NetRx, NetTx, kBaseMetrics };
+    enum DiskMetric { DiskBusy, DiskRead, DiskWrite, DiskTemp, kPerDisk };
+    enum GpuMetric { GpuUtil, GpuMem, GpuTemp, GpuFan, GpuPower, GpuClock, kGpuMetrics };   // memory and fan in %, power in W, clock in MHz
+    static_assert(kBaseMetrics == 10 && kPerDisk == 4 && kGpuMetrics == 6 && CpuUsage == 4 && MemPct == 6 && NetTx == 9 && DiskTemp == 3 && GpuClock == 5,
+                  "this layout is stored in the history file: changing it needs a new file version");
     std::vector<ThreadState> threads;
     std::vector<Sensor> sensors;
     std::vector<DiskState> disks;
     std::vector<GpuState> gpus;   // NVIDIA, empty when there is no driver
     std::string cpuModel;
     double tmaxC = 94, maxFreqMHz = 0, baseFreqMHz = 0, minFreqMHz = 0, curMaxFreqMHz = 0;
-    int sockets = 1;
     double avgTemp = NAN, maxTemp = NAN, avgFreq = NAN, usage = 0;
     double sockTemp[4] = {NAN, NAN, NAN, NAN};
     // memory (bytes) and network
@@ -143,26 +150,26 @@ public:
         sample();  // primes counters
     }
 
-static constexpr int kGpuMetrics = 6;   // per GPU: utilisation %, memory used %, temperature, fan %, power W, clock MHz
-    int metricCount() const { return kBaseMetrics + 4 * int(disks.size()) + kGpuMetrics * int(gpus.size()); }
-    int gpuMetric(int gpu) const { return kBaseMetrics + 4 * int(disks.size()) + kGpuMetrics * gpu; }
+    int metricCount() const { return kBaseMetrics + kPerDisk * int(disks.size()) + kGpuMetrics * int(gpus.size()); }
+    int diskMetric(int disk) const { return kBaseMetrics + kPerDisk * disk; }
+    int gpuMetric(int gpu) const { return kBaseMetrics + kPerDisk * int(disks.size()) + kGpuMetrics * gpu; }
 
-    // Order must match History layout: the CPU / memory / network metrics, then (busy, read, write, temp) per disk, then (utilisation, memory %, temp, fan %, power W, clock MHz) per GPU.
     void metrics(std::vector<float> &out) const {
         out.assign(metricCount(), NAN);
-        out[0] = float(avgTemp); out[1] = float(maxTemp);
-        out[2] = float(sockTemp[0]); out[3] = float(sockTemp[1]);
-        out[4] = float(usage); out[5] = float(avgFreq);
-        out[6] = float(memPct); out[7] = float(swapPct); out[8] = float(rxMBs); out[9] = float(txMBs);
+        out[TempAvg] = float(avgTemp); out[TempMax] = float(maxTemp);
+        out[TempSock0] = float(sockTemp[0]); out[TempSock1] = float(sockTemp[1]);
+        out[CpuUsage] = float(usage); out[AvgFreq] = float(avgFreq);
+        out[MemPct] = float(memPct); out[SwapPct] = float(swapPct); out[NetRx] = float(rxMBs); out[NetTx] = float(txMBs);
         for (size_t i = 0; i < disks.size(); i++) {
-            int b = kBaseMetrics + 4 * int(i);
-            out[b] = float(disks[i].busy); out[b + 1] = float(disks[i].readMBs);
-            out[b + 2] = float(disks[i].writeMBs); out[b + 3] = float(disks[i].tempC);
+            const int b = diskMetric(int(i));
+            out[b + DiskBusy] = float(disks[i].busy); out[b + DiskRead] = float(disks[i].readMBs);
+            out[b + DiskWrite] = float(disks[i].writeMBs); out[b + DiskTemp] = float(disks[i].tempC);
         }
         for (size_t i = 0; i < gpus.size(); i++) {
             const int b = gpuMetric(int(i));
-            out[b] = float(gpus[i].util); out[b + 1] = float(gpus[i].memPct); out[b + 2] = float(gpus[i].tempC);
-            out[b + 3] = float(gpus[i].fanPct); out[b + 4] = float(gpus[i].powerW); out[b + 5] = float(gpus[i].clockMHz);
+            const GpuState &g = gpus[i];
+            out[b + GpuUtil] = float(g.util); out[b + GpuMem] = float(g.memPct); out[b + GpuTemp] = float(g.tempC);
+            out[b + GpuFan] = float(g.fanPct); out[b + GpuPower] = float(g.powerW); out[b + GpuClock] = float(g.clockMHz);
         }
     }
 
@@ -196,7 +203,7 @@ static constexpr int kGpuMetrics = 6;   // per GPU: utilisation %, memory used %
 private:
     Nvml nvml_;
     SysFile procStat_, meminfo_, netdev_;
-    uint64_t pRx_ = 0, pTx_ = 0;
+    uint64_t pRx_ = 0, pTx_ = 0, pAllTot_ = 0, pAllIdle_ = 0;
     bool netPrimed_ = false;
     double lastT_ = 0;
     int mountTick_ = 0;
@@ -282,31 +289,26 @@ private:
         }
         std::sort(threads.begin(), threads.end(), [](const ThreadState &a, const ThreadState &b) { return a.id < b.id; });
         idToIdx_.assign(maxId + 1, -1);
-        int maxPkg = 0;
         for (size_t i = 0; i < threads.size(); i++) {
             idToIdx_[threads[i].id] = int(i);
-            maxPkg = std::max(maxPkg, threads[i].pkg);
             for (size_t s = 0; s < sensors.size(); s++)
                 if (sensors[s].core == -1 || (sensors[s].pkg == threads[i].pkg && sensors[s].core == threads[i].core)) {
                     threads[i].sensor = int(s);
                     break;
                 }
         }
-        sockets = std::min(4, maxPkg + 1);
         detectTurbo();
         if (!threads.empty()) {
-            long long mf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/cpuinfo_max_freq").c_str());
-            maxFreqMHz = mf > 0 ? mf / 1000.0 : 0;
-            long long lf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/cpuinfo_min_freq").c_str());
-            minFreqMHz = lf > 0 ? lf / 1000.0 : 0;     // lowest clock this CPU can run at: the frequency axes start here, not at 0
-            long long bf = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/base_frequency").c_str());
-            baseFreqMHz = bf > 0 ? bf / 1000.0 : 0;   // anything above this is turbo
+            const std::string cf = "/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/";
+            auto readMHz = [&](const char *file) { const long long khz = atoll(readSmall(cf + file).c_str()); return khz > 0 ? khz / 1000.0 : 0.0; };
+            maxFreqMHz = readMHz("cpuinfo_max_freq");
+            minFreqMHz = readMHz("cpuinfo_min_freq");     // lowest clock this CPU can run at: the frequency axes start here, not at 0
+            baseFreqMHz = readMHz("base_frequency");      // anything above this is turbo
             if (baseFreqMHz <= 0) {                   // no base_frequency file (AMD, older kernels): use the "@ 2.40GHz" of the model name
                 size_t at = cpuModel.find('@');
                 if (at != std::string::npos) { double g = atof(cpuModel.c_str() + at + 1); if (g > 0.3 && g < 10) baseFreqMHz = g * 1000.0; }
             }
-            long long af = atoll(readSmall("/sys/devices/system/cpu/cpu" + std::to_string(threads[0].id) + "/cpufreq/amd_pstate_max_freq").c_str());
-            if (af > 0) maxFreqMHz = std::max(maxFreqMHz, af / 1000.0);   // AMD: the real boost maximum, independent of the boost switch
+            maxFreqMHz = std::max(maxFreqMHz, readMHz("amd_pstate_max_freq"));   // AMD: the real boost maximum, independent of the boost switch
             // cpuinfo_max_freq drops to the base clock while turbo is disabled, so derive the real maximum from the
             // intel_pstate turbo range: base + (turbo share of the P-states) x 100 MHz bus-clock steps
             long long tp = atoll(readSmall("/sys/devices/system/cpu/intel_pstate/turbo_pct").c_str());
@@ -381,11 +383,11 @@ private:
             long long f = t.freq.ok() ? t.freq.readLL(-1) : -1;
             t.freqMHz = f >= 0 ? f / 1000.0 : NAN;
             if (!std::isnan(t.freqMHz)) { sumF += t.freqMHz; nF++; curMaxF = std::max(curMaxF, t.freqMHz); }
-            uint64_t dT = tot[i] - t.pTot, dI = idle[i] - t.pIdle;
+            const uint64_t dT = counterDelta(tot[i], t.pTot), dI = counterDelta(idle[i], t.pIdle);
             t.usage = (t.pTot && dT) ? 100.0 * double(dT - std::min(dT, dI)) / double(dT) : 0;
             t.pTot = tot[i]; t.pIdle = idle[i];
         }
-        uint64_t dT = allTot - pAllTot_, dI = allIdle - pAllIdle_;
+        const uint64_t dT = counterDelta(allTot, pAllTot_), dI = counterDelta(allIdle, pAllIdle_);
         usage = (pAllTot_ && dT) ? 100.0 * double(dT - std::min(dT, dI)) / double(dT) : 0;
         pAllTot_ = allTot; pAllIdle_ = allIdle;
         avgFreq = nF ? sumF / nF : NAN;
@@ -404,8 +406,6 @@ private:
         maxTemp = n ? mx : NAN;
         for (int i = 0; i < 4; i++) sockTemp[i] = sn[i] ? ss[i] / sn[i] : NAN;
     }
-    uint64_t pAllTot_ = 0, pAllIdle_ = 0;
-
 
     void sampleMem() {
         char buf[4096];
@@ -414,7 +414,7 @@ private:
         for (char *line = buf; line && *line;) {
             char *nl = strchr(line, '\n');
             if (nl) *nl = 0;
-            unsigned long long v;
+            unsigned long long v = 0;
             if (!strncmp(line, "MemTotal:", 9)) { sscanf(line + 9, "%llu", &v); total = v; }
             else if (!strncmp(line, "MemAvailable:", 13)) { sscanf(line + 13, "%llu", &v); avail = v; }
             else if (!strncmp(line, "Cached:", 7)) { sscanf(line + 7, "%llu", &v); cached = v; }
@@ -469,16 +469,15 @@ private:
             sscanf(buf, "%llu %llu %llu %llu %llu %llu %llu %llu %llu %llu %llu", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5], &a[6], &a[7], &a[8], &a[9], &a[10]);
             uint64_t rs = a[2], ws = a[6], tk = a[9];
             if (d.primed) {
-                d.readMBs = double(rs - d.pr) * 512.0 / 1048576.0 / dt;
-                d.writeMBs = double(ws - d.pw) * 512.0 / 1048576.0 / dt;
-                d.busy = std::min(100.0, std::max(0.0, double(tk - d.pt) / (dt * 10.0)));
+                d.readMBs = double(counterDelta(rs, d.pr)) * 512.0 / 1048576.0 / dt;
+                d.writeMBs = double(counterDelta(ws, d.pw)) * 512.0 / 1048576.0 / dt;
+                d.busy = std::min(100.0, double(counterDelta(tk, d.pt)) / (dt * 10.0));
                 // average response time = (ms spent reading + writing) / (reads + writes completed), as in Task Manager
-                uint64_t ios = (a[0] - d.pRio) + (a[4] - d.pWio), ms = (a[3] - d.pRms) + (a[7] - d.pWms);
+                const uint64_t ios = counterDelta(a[0], d.pRio) + counterDelta(a[4], d.pWio), ms = counterDelta(a[3], d.pRms) + counterDelta(a[7], d.pWms);
                 d.respMs = ios ? double(ms) / double(ios) : 0.0;
             }
             d.pRio = a[0]; d.pRms = a[3]; d.pWio = a[4]; d.pWms = a[7];
             d.pr = rs; d.pw = ws; d.pt = tk; d.primed = true;
-            d.totalRead = rs * 512ULL; d.totalWritten = ws * 512ULL;
             if (d.tempF.ok()) {
                 long long v = d.tempF.readLL(-1);
                 d.tempC = v >= 0 ? v / 1000.0 : NAN;

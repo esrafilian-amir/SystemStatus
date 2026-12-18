@@ -74,7 +74,6 @@ static QPixmap drawIcon(int s) {
         const QPointF p0 = pts[i ? i - 1 : 0] * u, p1 = pts[i] * u, p2 = pts[i + 1] * u, p3 = pts[std::min(i + 2, pts.size() - 1)] * u;
         line.cubicTo(p1 + (p2 - p0) / 6.0, p2 - (p3 - p1) / 6.0, p2);
     }
-    p.setClipPath(tile);
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(QColor(0x5e, 0xf0, 0xa8), W(5.5), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPath(line);
@@ -108,6 +107,7 @@ static QPixmap drawIcon(int s) {
 
 // Small line icons for the Usage / Temperature / Frequency buttons, drawn in code (no image files), two colours:
 // normal text colour when unchecked, the highlight colour when the button is selected.
+enum Glyph { GlyphUsage, GlyphTemp, GlyphFreq, GlyphTrash, GlyphVram, GlyphFan, GlyphPower };
 static QPixmap metricGlyph(int kind, const QColor &c) {
     const qreal dpr = 3.0;
     QPixmap pm(int(24 * dpr * 0.75), int(24 * dpr * 0.75));   // 18 x 18 logical px
@@ -117,13 +117,13 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
     p.setRenderHint(QPainter::Antialiasing, true);
     p.scale(0.75, 0.75);                                       // drawn on a 24 x 24 grid
     QPen pen(c, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    if (kind == 0) {                                           // usage: bar chart
+    if (kind == GlyphUsage) {                                  // usage: bar chart
         p.setPen(Qt::NoPen);
         p.setBrush(c);
         p.drawRoundedRect(QRectF(3.5, 13, 4.5, 8), 1.4, 1.4);
         p.drawRoundedRect(QRectF(9.75, 7, 4.5, 14), 1.4, 1.4);
         p.drawRoundedRect(QRectF(16, 3, 4.5, 18), 1.4, 1.4);
-    } else if (kind == 1) {                                    // temperature: thermometer
+    } else if (kind == GlyphTemp) {                            // temperature: thermometer
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(9.5, 2.5, 5, 13), 2.5, 2.5);
@@ -134,7 +134,7 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
         p.setPen(pen);
         p.drawLine(QPointF(17.5, 5), QPointF(20, 5));          // scale ticks
         p.drawLine(QPointF(17.5, 9), QPointF(20, 9));
-    } else if (kind == 3) {                                    // clear history: trash can
+    } else if (kind == GlyphTrash) {                           // clear history: trash can
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         p.drawLine(QPointF(4, 6.5), QPointF(20, 6.5));         // lid
@@ -144,7 +144,7 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
         p.drawRoundedRect(QRectF(6.5, 9.5, 11, 11), 2.2, 2.2); // bin
         p.drawLine(QPointF(10.2, 12.8), QPointF(10.2, 17.2));
         p.drawLine(QPointF(13.8, 12.8), QPointF(13.8, 17.2));
-    } else if (kind == 4) {                                    // video memory: chip with pins
+    } else if (kind == GlyphVram) {                            // video memory: chip with pins
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(5, 6.5, 14, 11), 2.2, 2.2);
@@ -152,7 +152,7 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
         p.setPen(Qt::NoPen);
         p.setBrush(c);
         p.drawRoundedRect(QRectF(8.4, 10, 7.2, 4), 1.2, 1.2);
-    } else if (kind == 5) {                                    // fan: three blades in a ring
+    } else if (kind == GlyphFan) {                             // fan: three blades in a ring
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(QPointF(12, 12), 9.3, 9.3);
@@ -166,11 +166,11 @@ static QPixmap metricGlyph(int kind, const QColor &c) {
             p.restore();
         }
         p.drawEllipse(QPointF(12, 12), 1.6, 1.6);
-    } else if (kind == 6) {                                    // power: lightning bolt
+    } else if (kind == GlyphPower) {                           // power: lightning bolt
         p.setPen(Qt::NoPen);
         p.setBrush(c);
         p.drawPolygon(QPolygonF({QPointF(13.5, 2), QPointF(5.5, 13.2), QPointF(11, 13.2), QPointF(10, 22), QPointF(18.5, 10.2), QPointF(13, 10.2)}));
-    } else {                                                   // frequency: sine wave
+    } else {                                                   // GlyphFreq: sine wave
         p.setPen(pen);
         p.setBrush(Qt::NoBrush);
         QPainterPath path;
@@ -286,11 +286,11 @@ class GpuBlock : public QWidget {
 public:
     struct Metric { const char *button, *title; int icon; };
     static const Metric *metrics() {   // order = the GPU's metrics in the history
-        static const Metric k[] = {{"Utilization", "utilization", 0}, {"VRAM", "video memory used", 4}, {"Temperature", "temperature", 1},
-                                   {"Fan", "fan speed", 5}, {"Power", "power draw", 6}, {"Clock", "graphics clock", 2}};
+        static const Metric k[] = {{"Utilization", "utilization", GlyphUsage}, {"VRAM", "video memory used", GlyphVram}, {"Temperature", "temperature", GlyphTemp},
+                                   {"Fan", "fan speed", GlyphFan}, {"Power", "power draw", GlyphPower}, {"Clock", "graphics clock", GlyphFreq}};
         return k;
     }
-    static constexpr int kCount = Sampler::kGpuMetrics;
+    static constexpr int kCount = Sampler::kGpuMetrics;   // the buttons follow Sampler::GpuMetric
 
     GpuBlock(const GpuState &g, int idx) : idx_(idx) {
         auto *v = new QVBoxLayout(this);
@@ -390,7 +390,7 @@ public:
         clearBtn_ = new QPushButton("Clear history");
         clearBtn_->setObjectName("range");   // same look as the other buttons
         clearBtn_->setCursor(Qt::PointingHandCursor);
-        clearBtn_->setIcon(metricIcon(3));
+        clearBtn_->setIcon(metricIcon(GlyphTrash));
         clearBtn_->setIconSize(QSize(18, 18));
         clearBtn_->setToolTip("Delete all recorded history, also the saved file");
         connect(clearBtn_, &QPushButton::clicked, this, [this] { askClearHistory(); });
@@ -415,8 +415,7 @@ public:
         root->addWidget(scroll_, 1);
         setCentralWidget(central);
 
-        // smooth scrolling: ~30 Hz ticker that only slides the pre-rendered plots (and only visible ones, only while shown)
-        // the plots to animate. (Not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget.)
+        // every plot that scrolls smoothly (not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget)
         charts_ = {cCpu_, cMem_, cNet_};
         for (DiskBlock *b : blocks_) charts_.push_back(b->chart());
         for (GpuBlock *b : gpuBlocks_) charts_.push_back(b->chart());
@@ -427,10 +426,10 @@ public:
         ehl->setContentsMargins(0, 4, 8, 8);
         expandHost_->hide();
         root->addWidget(expandHost_, 1);
-        auto addTwin = [&](ChartWidget *src, PlotCell *srcCell, const QString &title) {
+        auto addTwin = [&](ChartWidget *src, PlotCell *srcCell, const QString &twinTitle) {
             auto *mc = new ChartWidget("");
             mc->setExpandedLook(true);
-            auto *tw = new PlotCell(title, mc, nullptr, true);
+            auto *tw = new PlotCell(twinTitle, mc, nullptr, true);
             tw->hide();
             ehl->addWidget(tw, 1);
             src->setMirror(mc);
@@ -451,6 +450,8 @@ public:
             const size_t i = size_t(atoi(e));
             if (i < expandables_.size()) QTimer::singleShot(500, this, [this, i] { expand(twins_[expandables_[i]]); });
         }
+        // smooth scrolling: a 16 ms ticker that slides the pre-rendered plots (only visible ones, only while the window is in use);
+        // a plot asks for a repaint only when it has moved far enough to show
         auto *smooth = new QTimer(this);
         smooth->setTimerType(Qt::PreciseTimer);   // the default coarse timer jitters by up to 5%, which shows as stutter
         smooth->setInterval(16);
@@ -498,21 +499,12 @@ public:
         QTimer::singleShot(0, this, [this] { refresh(); });
     }
     bool shouldDraw() const { return isVisible() && !isMinimized(); }
-    bool forceVis_ = false;
-    QList<ChartWidget *> charts_;
-    bool vis(const QWidget *w) const { return forceVis_ || (w->isVisible() && !w->visibleRegion().isEmpty()); }
-    bool visC(const ChartWidget *c) const { return vis(c) || (c->mirror() && c->mirror()->isVisible()); }   // on the page, or expanded
-    QPushButton *clearBtn_ = nullptr;
-    QWidget *expandHost_ = nullptr;
-    PlotCell *expanded_ = nullptr;
-    std::map<ChartWidget *, PlotCell *> twins_;
-    std::vector<ChartWidget *> expandables_;
     void prepareShot() { forceVis_ = true; scroll_->widget()->resize(1160, scroll_->widget()->sizeHint().height()); refresh(); }
     QPixmap shot() { forceVis_ = true; refresh(); QWidget *c = scroll_->widget(); c->resize(1160, c->sizeHint().height()); return c->grab(); }
 
     void refreshMetricIcons() {   // after a theme change
         for (int i = 0; i < metricBtns_.size(); i++) metricBtns_[i]->setIcon(metricIcon(i));
-        clearBtn_->setIcon(metricIcon(3));
+        clearBtn_->setIcon(metricIcon(GlyphTrash));
         for (GpuBlock *b : gpuBlocks_) b->refreshIcons();
     }
 
@@ -536,89 +528,122 @@ public:
 
     void refresh() {
         if (!shouldDraw()) return;
-        const double warm = s_.tmaxC * 0.70, hot = s_.tmaxC * 0.85, crit = s_.tmaxC * 0.95;
         const time_t now = time(nullptr);
         const int step = bucketFor(range_);           // seconds per plotted point
-        auto fetch = [&](int m) { std::vector<float> v; h_.fetch(m, now, range_, v); return v; };
-
         updateTurboButton();
+        refreshCpu(now, step);
+        refreshMemNet(now, step);
+        refreshGpus(now, step);
+        refreshDisks(now, step);
+    }
 
-        // ---- CPU
+private:
+    bool vis(const QWidget *w) const { return forceVis_ || (w->isVisible() && !w->visibleRegion().isEmpty()); }
+    bool visC(const ChartWidget *c) const { return vis(c) || (c->mirror() && c->mirror()->isVisible()); }   // on the page, or expanded
+
+    Sampler &s_;
+    History &h_;
+    UsageRing &ring_;
+    bool forceVis_ = false;              // screenshots: draw everything, also what is scrolled out of view
+    QList<ChartWidget *> charts_;        // every plot that scrolls (page and expanded twins)
+    QPushButton *clearBtn_ = nullptr;
+    QWidget *expandHost_ = nullptr;
+    PlotCell *expanded_ = nullptr;       // the twin currently filling the window
+    std::map<ChartWidget *, PlotCell *> twins_;
+    std::vector<ChartWidget *> expandables_;
+    QScrollArea *scroll_ = nullptr;
+    QSystemTrayIcon *tray_ = nullptr;
+    int range_ = 60;
+    QList<QPushButton *> metricBtns_;
+    int cpuMetric_ = getenv("SYSTEMSTATUS_METRIC") ? std::min(2, std::max(0, atoi(getenv("SYSTEMSTATUS_METRIC")))) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
+    ChartWidget *cCpu_, *cMem_, *cNet_;
+    PlotCell *pcMem_, *pcNet_;
+    CpuLegend *legend_;
+    QPushButton *turboBtn_ = nullptr;
+    int turboState_ = -1;
+    std::vector<DiskBlock *> blocks_;
+    std::vector<GpuBlock *> gpuBlocks_;
+
+    // ---- one function per section of the page; each fetches only what is on screen ----
+
+    std::vector<float> fetch(int metric, time_t now) const { std::vector<float> v; h_.fetch(metric, now, range_, v); return v; }
+
+    void refreshCpu(time_t now, int step) {
         if (visC(cCpu_)) {
             twins_[cCpu_]->setTitle(cpuMetric_ == 0 ? "CPU usage" : cpuMetric_ == 1 ? "CPU temperature, all threads" : "CPU frequency, all threads");
             static const UsageRing::Metric kMet[] = {UsageRing::Usage, UsageRing::Temp, UsageRing::Freq};
             const bool fr = cpuMetric_ == 2;
-            cCpu_->setMinY(cpuMetric_ == 1 ? 25 : cpuMetric_ == 2 ? s_.minFreqMHz / 1000.0 : 0);
+            cCpu_->setMinY(cpuMetric_ == 1 ? 25 : fr ? s_.minFreqMHz / 1000.0 : 0);
             if (cpuMetric_ == 0) { cCpu_->setUnit("%");   cCpu_->setFixedY(100); cCpu_->setMinTop(0);  cCpu_->setYFormatter(nullptr); }
             if (cpuMetric_ == 1) { cCpu_->setUnit("°C");  cCpu_->setFixedY(0);   cCpu_->setMinTop(60); cCpu_->setYFormatter(nullptr); }
             if (fr)              { cCpu_->setUnit("GHz"); cCpu_->setFixedY(freqCapGHz()); cCpu_->setMinTop(1.0);
                                    cCpu_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); }
             std::vector<ChartWidget::Series> ts;
-            ts.reserve(s_.threads.size() + 1);
+            ts.reserve(s_.threads.size() + 2);
             for (size_t i = 0; i < s_.threads.size(); i++) {
                 std::vector<float> v;
                 ring_.fetch(int(i), now, range_, v, kMet[cpuMetric_]);
                 if (fr) for (float &x : v) x /= 1000.0f;   // MHz -> GHz
                 ts.push_back({QString("CPU%1").arg(i), Col::thread(int(i)), false, std::move(v)});
             }
-            {   // mean over all threads, drawn last (on top) as a thick orange line
-                std::vector<float> mean;
-                if (!ts.empty()) {
-                    const size_t n = ts[0].data.size();
-                    mean.assign(n, NAN);
-                    for (size_t j = 0; j < n; j++) {
-                        double sum = 0; int k = 0;
-                        for (const auto &s : ts) if (j < s.data.size() && !std::isnan(s.data[j])) { sum += s.data[j]; k++; }
-                        if (k) mean[j] = float(sum / k);
-                    }
+            // mean over all threads, drawn last (on top) as a thick line
+            std::vector<float> mean;
+            if (!ts.empty()) {
+                const size_t n = ts[0].data.size();
+                mean.assign(n, NAN);
+                for (size_t j = 0; j < n; j++) {
+                    double sum = 0; int k = 0;
+                    for (const auto &s : ts) if (j < s.data.size() && !std::isnan(s.data[j])) { sum += s.data[j]; k++; }
+                    if (k) mean[j] = float(sum / k);
                 }
-                if (cpuMetric_ == 1) {   // the hottest core at each moment, thick red
-                    ChartWidget::Series hs{"Hottest core", Col::red(), false, fetch(1)};
-                    hs.width = 3.2f;
-                    ts.push_back(std::move(hs));
-                }
-                ChartWidget::Series ms{"Mean", Col::mean(), false, std::move(mean)};
-                ms.width = 3.2f;
-                ts.push_back(std::move(ms));
             }
+            if (cpuMetric_ == 1) {   // the hottest core at each moment, thick red
+                ChartWidget::Series hs{"Hottest core", Col::red(), false, fetch(Sampler::TempMax, now)};
+                hs.width = 3.2f;
+                ts.push_back(std::move(hs));
+            }
+            ChartWidget::Series ms{"Mean", Col::mean(), false, std::move(mean)};
+            ms.width = 3.2f;
+            ts.push_back(std::move(ms));
             cCpu_->setSeries(std::move(ts), now, step);
         }
         if (vis(legend_)) {
             std::vector<float> u, t, f;
-            for (const ThreadState &th : s_.threads) { u.push_back(float(th.usage)); t.push_back(float(th.tempC)); f.push_back(float(th.freqMHz)); }
-            legend_->setData(std::move(u), std::move(t), std::move(f), warm, hot, crit, s_.baseFreqMHz);
+            for (const ThreadState &thr : s_.threads) { u.push_back(float(thr.usage)); t.push_back(float(thr.tempC)); f.push_back(float(thr.freqMHz)); }
+            legend_->setData(std::move(u), std::move(t), std::move(f), s_.tmaxC * 0.70, s_.tmaxC * 0.85, s_.tmaxC * 0.95, s_.baseFreqMHz);
         }
+    }
 
-        // ---- memory + network
+    void refreshMemNet(time_t now, int step) {
         if (visC(cMem_)) {
-            cMem_->setSeries({{"Memory", Col::red(), true, fetch(6)}, {"Swap", Col::green(), false, fetch(7)}}, now, step);
+            cMem_->setSeries({{"Memory", Col::red(), true, fetch(Sampler::MemPct, now)}, {"Swap", Col::green(), false, fetch(Sampler::SwapPct, now)}}, now, step);
             pcMem_->setText(QString("<span style='color:#e01b24'>●</span> %1 (%2%) of %3 · cache %4<br><span style='color:#33d17a'>●</span> Swap %5 (%6%) of %7")
                                 .arg(humanBytes(s_.memUsed)).arg(s_.memPct, 0, 'f', 0).arg(humanBytes(s_.memTotal), humanBytes(s_.memCached))
                                 .arg(humanBytes(s_.swapUsed)).arg(s_.swapPct, 0, 'f', 0).arg(humanBytes(s_.swapTotal)));
         }
         if (visC(cNet_)) {
-            cNet_->setSeries({{"Receiving", Col::blue(), true, fetch(8)}, {"Sending", Col::orange(), true, fetch(9)}}, now, step);
+            cNet_->setSeries({{"Receiving", Col::blue(), true, fetch(Sampler::NetRx, now)}, {"Sending", Col::orange(), true, fetch(Sampler::NetTx, now)}}, now, step);
             pcNet_->setText(QString("<span style='color:#3584e4'>▼ Receiving</span> %1 &nbsp; <span style='color:#ff7800'>▲ Sending</span> %2<br>"
                                     "<span style='color:#9a9aa2'>Total %3 received · %4 sent</span>")
                                 .arg(humanRate(s_.rxMBs), humanRate(s_.txMBs), humanBytes(s_.rxTotal), humanBytes(s_.txTotal)));
         }
+    }
 
-        // ---- GPUs
+    void refreshGpus(time_t now, int step) {
         for (GpuBlock *b : gpuBlocks_) {
             if (!visC(b->chart())) continue;
             const GpuState &g = s_.gpus[b->idx()];
-            const int gm = s_.gpuMetric(b->idx());
-            const double cur[GpuBlock::kCount] = {g.util, g.memPct, g.tempC, g.fanPct, g.powerW, g.clockMHz};
+            const double cur[GpuBlock::kCount] = {g.util, g.memPct, g.tempC, g.fanPct, g.powerW, g.clockMHz};   // order = Sampler::GpuMetric
             for (int i = 0; i < GpuBlock::kCount; i++) b->button(i)->setEnabled(!std::isnan(cur[i]) || i == b->metric());   // not reported by this card
-            if (std::isnan(cur[b->metric()]) && b->metric() != 0 && !std::isnan(cur[0])) b->selectMetric(0);
+            if (std::isnan(cur[b->metric()]) && b->metric() != Sampler::GpuUtil && !std::isnan(cur[Sampler::GpuUtil])) b->selectMetric(Sampler::GpuUtil);
             const int k = b->metric();
             ChartWidget *c = b->chart();
             c->setMinY(0); c->setMinTop(0); c->setFixedY(0); c->setYFormatter(nullptr);
-            std::vector<float> v = fetch(gm + k);
+            std::vector<float> v = fetch(s_.gpuMetric(b->idx()) + k, now);
             QColor col = Col::blue();
             switch (k) {
-            case 0: c->setUnit("%"); c->setFixedY(100); col = Col::blue(); break;
-            case 1: col = Col::green();
+            case Sampler::GpuUtil: c->setUnit("%"); c->setFixedY(100); col = Col::blue(); break;
+            case Sampler::GpuMem: col = Col::green();
                     if (g.memTotal) {   // the history keeps the percentage; show it as the amount of video memory
                         const double totalGiB = double(g.memTotal) / 1073741824.0;
                         for (float &x : v) x = float(double(x) / 100.0 * totalGiB);
@@ -626,12 +651,12 @@ public:
                         c->setYFormatter([](double x) { return QString("%1 GiB").arg(x, 0, 'f', x >= 10 ? 0 : 1); });
                     } else { c->setUnit("%"); c->setFixedY(100); }
                     break;
-            case 2: c->setUnit("°C"); c->setMinTop(60); c->setMinY(25); col = Col::orange(); break;
-            case 3: c->setUnit("%"); c->setFixedY(100); col = Col::cyan(); break;
-            case 4: c->setUnit("W"); c->setMinTop(20); col = Col::yellow();
+            case Sampler::GpuTemp: c->setUnit("°C"); c->setMinTop(60); c->setMinY(25); col = Col::orange(); break;
+            case Sampler::GpuFan: c->setUnit("%"); c->setFixedY(100); col = Col::cyan(); break;
+            case Sampler::GpuPower: c->setUnit("W"); c->setMinTop(20); col = Col::yellow();
                     if (!std::isnan(g.powerLimitW)) c->setFixedY(g.powerLimitW);
                     c->setYFormatter([](double x) { return QString("%1 W").arg(x, 0, 'f', 0); }); break;
-            case 5: c->setUnit("GHz"); c->setMinTop(1.0); col = Col::pink();
+            case Sampler::GpuClock: c->setUnit("GHz"); c->setMinTop(1.0); col = Col::pink();
                     for (float &x : v) x /= 1000.0f;   // MHz -> GHz
                     c->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); break;
             }
@@ -647,35 +672,18 @@ public:
             if (!std::isnan(g.clockMHz)) parts << num(g.clockMHz, 0, "MHz");
             b->cell()->setText(parts.join(" &nbsp;·&nbsp; "));
         }
-
-        // ---- disks
-        for (DiskBlock *b : blocks_) {
-            if (!visC(b->chart())) continue;
-            const DiskState &d = s_.disks[b->idx()];
-            int m = Sampler::kBaseMetrics + 4 * b->idx();
-            b->updateText(d);
-            b->chart()->setSeries({{"Reading", Col::blue(), false, fetch(m + 1)},
-                                   {"Writing", Col::orange(), false, fetch(m + 2)},
-                                   {"Active time", Col::green(), false, fetch(m), true}}, now, step);
-        }
     }
 
-private:
-    Sampler &s_;
-    History &h_;
-    UsageRing &ring_;
-    QScrollArea *scroll_ = nullptr;
-    QSystemTrayIcon *tray_ = nullptr;
-    int range_ = 60;
-    QList<QPushButton *> metricBtns_;
-    int cpuMetric_ = getenv("SYSTEMSTATUS_METRIC") ? atoi(getenv("SYSTEMSTATUS_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
-    ChartWidget *cCpu_, *cMem_, *cNet_;
-    PlotCell *pcMem_, *pcNet_;
-    CpuLegend *legend_;
-    QPushButton *turboBtn_ = nullptr;
-    int turboState_ = -1;
-    std::vector<DiskBlock *> blocks_;
-    std::vector<GpuBlock *> gpuBlocks_;
+    void refreshDisks(time_t now, int step) {
+        for (DiskBlock *b : blocks_) {
+            if (!visC(b->chart())) continue;
+            b->updateText(s_.disks[b->idx()]);
+            const int m = s_.diskMetric(b->idx());
+            b->chart()->setSeries({{"Reading", Col::blue(), false, fetch(m + Sampler::DiskRead, now)},
+                                   {"Writing", Col::orange(), false, fetch(m + Sampler::DiskWrite, now)},
+                                   {"Active time", Col::green(), false, fetch(m + Sampler::DiskBusy, now), true}}, now, step);
+        }
+    }
 
     QWidget *buildGpus() {
         auto *g = new ReflowGrid(640);
@@ -712,7 +720,7 @@ private:
                 b->setIcon(metricIcon(i));
                 b->setIconSize(QSize(18, 18));
                 metricBtns_.push_back(b);
-                if (i == 0) b->setChecked(true);
+                if (i == cpuMetric_) b->setChecked(true);
                 grp->addButton(b, i);
                 row->addWidget(b);
             }
@@ -822,10 +830,10 @@ static bool detectDark(const QPalette &fallback) {
     const QString scheme = gs({"get", "org.gnome.desktop.interface", "color-scheme"});
     if (scheme.contains("prefer-dark")) return true;
     if (scheme.contains("prefer-light")) return false;
-    QString th = gs({"get", "org.cinnamon.desktop.interface", "gtk-theme"});      // Cinnamon / Linux Mint
-    if (th.isEmpty()) th = gs({"get", "org.gnome.desktop.interface", "gtk-theme"});  // GNOME, MATE, ...
-    if (th.isEmpty()) th = QString::fromUtf8(qgetenv("GTK_THEME")).toLower();
-    if (!th.isEmpty()) return th.contains("dark");
+    QString theme = gs({"get", "org.cinnamon.desktop.interface", "gtk-theme"});      // Cinnamon / Linux Mint
+    if (theme.isEmpty()) theme = gs({"get", "org.gnome.desktop.interface", "gtk-theme"});  // GNOME, MATE, ...
+    if (theme.isEmpty()) theme = QString::fromUtf8(qgetenv("GTK_THEME")).toLower();
+    if (!theme.isEmpty()) return theme.contains("dark");
     return fallback.color(QPalette::Window).lightness() < 128;
 }
 
@@ -978,8 +986,9 @@ int main(int argc, char **argv) {
     QObject::connect(&timer, &QTimer::timeout, [&] {
         sampler.sample();
         sampler.metrics(m);
-        hist.add(time(nullptr), m);
-        ring.add(time(nullptr), sampler.threads);
+        const time_t now = time(nullptr);
+        hist.add(now, m);
+        ring.add(now, sampler.threads);
         win.refresh();
         win.tickTray(tick);
         ++tick;
@@ -987,7 +996,7 @@ int main(int argc, char **argv) {
     });
     arm();
 
-    // test hook: SYSTEMSTATUS_SHOT=/path/prefix saves screenshots of both tabs after a few seconds, then quits
+    // test hook: SYSTEMSTATUS_SHOT=/path/prefix saves screenshots (window and whole page) after a few seconds, then quits
     if (const char *shot = getenv("SYSTEMSTATUS_SHOT")) {
         QString pre = shot;
         const int secs = std::max(6, qEnvironmentVariableIntValue("SYSTEMSTATUS_SHOT_SECS") ?: 20);   // when to capture (default 20 s)

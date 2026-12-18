@@ -13,7 +13,7 @@ struct GpuState {
     std::string name;
     void *handle = nullptr;
     uint64_t memTotal = 0, memUsed = 0;
-    double util = NAN, memPct = NAN, tempC = NAN, powerW = NAN, powerLimitW = NAN, clockMHz = NAN, fanPct = NAN;
+    double util = NAN, memPct = NAN, tempC = NAN, powerW = NAN, powerLimitW = NAN, clockMHz = NAN, maxClockMHz = NAN, fanPct = NAN;
 };
 
 class Nvml {
@@ -42,6 +42,7 @@ public:
         power_ = reinterpret_cast<FnU>(sym("nvmlDeviceGetPowerUsage"));
         limit_ = reinterpret_cast<FnU>(sym("nvmlDeviceGetEnforcedPowerLimit"));
         clock_ = reinterpret_cast<FnClock>(sym("nvmlDeviceGetClockInfo"));
+        maxClock_ = reinterpret_cast<FnClock>(sym("nvmlDeviceGetMaxClockInfo"));
         fan_ = reinterpret_cast<FnFan>(sym("nvmlDeviceGetFanSpeed"));
         if (!init || !count || !byIndex || !util_ || !mem_ || init() != 0) { dlclose(lib_); lib_ = nullptr; shutdown_ = nullptr; return out; }
         unsigned n = 0;
@@ -57,6 +58,8 @@ public:
             }
             while (!g.name.empty() && g.name.back() == ' ') g.name.pop_back();
             if (g.name.empty()) g.name = "GPU " + std::to_string(i);
+            unsigned mhz = 0;   // highest graphics clock this card supports: the clock axis ends here
+            g.maxClockMHz = maxClock_ && maxClock_(g.handle, 0 /* NVML_CLOCK_GRAPHICS */, &mhz) == 0 && mhz ? double(mhz) : double(NAN);
             out.push_back(std::move(g));
         }
         return out;
@@ -95,6 +98,6 @@ private:
     FnMem mem_ = nullptr;
     FnTemp temp_ = nullptr;
     FnU power_ = nullptr, limit_ = nullptr;
-    FnClock clock_ = nullptr;
+    FnClock clock_ = nullptr, maxClock_ = nullptr;
     FnFan fan_ = nullptr;
 };

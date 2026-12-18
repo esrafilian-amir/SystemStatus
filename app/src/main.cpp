@@ -657,6 +657,7 @@ private:
                     if (!std::isnan(g.powerLimitW)) c->setFixedY(g.powerLimitW);
                     c->setYFormatter([](double x) { return QString("%1 W").arg(x, 0, 'f', 0); }); break;
             case Sampler::GpuClock: c->setUnit("GHz"); c->setMinTop(1.0); col = Col::pink();
+                    if (!std::isnan(g.maxClockMHz)) c->setFixedY(g.maxClockMHz / 1000.0);   // the card's own maximum, not an auto-scaled guess
                     for (float &x : v) x /= 1000.0f;   // MHz -> GHz
                     c->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); }); break;
             }

@@ -402,7 +402,6 @@ public:
         cv->setSpacing(14);
         cv->addWidget(buildCpu());
         if (!s_.gpus.empty()) cv->addWidget(buildGpus());
-        cv->addWidget(buildTemp());
         cv->addWidget(buildMemNet());
         cv->addWidget(buildDisks());
         cv->addStretch();
@@ -416,7 +415,7 @@ public:
 
         // smooth scrolling: ~30 Hz ticker that only slides the pre-rendered plots (and only visible ones, only while shown)
         // the plots to animate. (Not findChildren<ChartWidget*>(): ChartWidget has no Q_OBJECT, so that would match every widget.)
-        charts_ = {cCpu_, cTemp_, cFreq_, cMem_, cNet_};
+        charts_ = {cCpu_, cMem_, cNet_};
         for (DiskBlock *b : blocks_) charts_.push_back(b->chart());
         for (GpuBlock *b : gpuBlocks_) charts_.push_back(b->chart());
 
@@ -441,8 +440,6 @@ public:
             charts_.push_back(mc);
         };
         addTwin(cCpu_, nullptr, "CPU usage");
-        addTwin(cTemp_, pcTemp_, "Temperature");
-        addTwin(cFreq_, pcFreq_, "Frequency");
         addTwin(cMem_, pcMem_, "Memory and Swap");
         addTwin(cNet_, pcNet_, "Network");
         for (DiskBlock *b : blocks_) addTwin(b->chart(), b->cell(), "");
@@ -573,6 +570,11 @@ public:
                         if (k) mean[j] = float(sum / k);
                     }
                 }
+                if (cpuMetric_ == 1) {   // the hottest core at each moment, thick red
+                    ChartWidget::Series hs{"Hottest core", Col::red(), false, fetch(1)};
+                    hs.width = 3.2f;
+                    ts.push_back(std::move(hs));
+                }
                 ChartWidget::Series ms{"Mean", Col::mean(), false, std::move(mean)};
                 ms.width = 3.2f;
                 ts.push_back(std::move(ms));
@@ -583,35 +585,6 @@ public:
             std::vector<float> u, t, f;
             for (const ThreadState &th : s_.threads) { u.push_back(float(th.usage)); t.push_back(float(th.tempC)); f.push_back(float(th.freqMHz)); }
             legend_->setData(std::move(u), std::move(t), std::move(f), warm, hot, crit, s_.baseFreqMHz);
-        }
-
-        // ---- temperature + frequency
-        auto colored = [&](double v, const QString &txt) {
-            return QString("<span style='color:%1'>%2</span>").arg(Col::heat(v, warm, hot, crit).name(), txt);
-        };
-        if (visC(cTemp_) || visC(cFreq_)) {
-            std::vector<ChartWidget::Series> ts;
-            ts.push_back({"Average", Col::cyan(), true, fetch(0)});
-            ts.push_back({"Hottest core", Col::orange(), false, fetch(1)});
-            if (s_.sockets > 1) {
-                ts.push_back({"CPU0 package", Col::yellow(), false, fetch(2)});
-                ts.push_back({"CPU1 package", Col::pink(), false, fetch(3)});
-            }
-            cTemp_->setSeries(std::move(ts), now, step);
-            {
-                std::vector<float> f = fetch(5);
-                for (float &x : f) x /= 1000.0f;   // MHz -> GHz
-                cFreq_->setFixedY(freqCapGHz());
-                cFreq_->setMinY(s_.minFreqMHz / 1000.0);
-                cFreq_->setSeries({{"Average", Col::green(), true, std::move(f)}}, now, step);
-            }
-        }
-        if (visC(cTemp_) || visC(cFreq_)) {
-            pcTemp_->setText(QString("Average %1 · Hottest %2")
-                                 .arg(colored(s_.avgTemp, std::isnan(s_.avgTemp) ? "–" : QString("%1 °C").arg(s_.avgTemp, 0, 'f', 1)),
-                                      colored(s_.maxTemp, std::isnan(s_.maxTemp) ? "–" : QString("%1 °C").arg(s_.maxTemp, 0, 'f', 1))));
-            pcFreq_->setText(QString("Average %1 · CPU usage %2 %")
-                                 .arg(std::isnan(s_.avgFreq) ? QString("–") : QString("%1 GHz").arg(s_.avgFreq / 1000.0, 0, 'f', 2)).arg(s_.usage, 0, 'f', 0));
         }
 
         // ---- memory + network
@@ -687,8 +660,8 @@ private:
     int range_ = 60;
     QList<QPushButton *> metricBtns_;
     int cpuMetric_ = getenv("SYSTEMSTATUS_METRIC") ? atoi(getenv("SYSTEMSTATUS_METRIC")) : 0;   // top plot: 0 usage, 1 temperature, 2 frequency (env = test hook)
-    ChartWidget *cCpu_, *cTemp_, *cFreq_, *cMem_, *cNet_;
-    PlotCell *pcTemp_, *pcFreq_, *pcMem_, *pcNet_;
+    ChartWidget *cCpu_, *cMem_, *cNet_;
+    PlotCell *pcMem_, *pcNet_;
     CpuLegend *legend_;
     QPushButton *turboBtn_ = nullptr;
     int turboState_ = -1;
@@ -741,21 +714,6 @@ private:
         v->addWidget(cCpu_);
         v->addWidget(legend_);
         return new Section("CPU", w);
-    }
-
-    QWidget *buildTemp() {
-        auto *g = new ReflowGrid(270);
-        cTemp_ = new ChartWidget("°C");
-        cTemp_->setMinTop(60);
-        cTemp_->setMinY(25);
-        pcTemp_ = new PlotCell("Temperature", cTemp_);
-        cFreq_ = new ChartWidget("GHz");
-        cFreq_->setMinTop(1.0);
-        cFreq_->setYFormatter([](double x) { return QString("%1 GHz").arg(x, 0, 'f', 2); });
-        pcFreq_ = new PlotCell("Frequency", cFreq_);
-        g->addCell(pcTemp_);
-        g->addCell(pcFreq_);
-        return new Section("Temperature and Frequency", g);
     }
 
     QWidget *buildMemNet() {

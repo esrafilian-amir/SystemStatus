@@ -96,6 +96,6 @@ One-time setup for the apt repository (the workflow skips it until the secret ex
 | `SYSTEMSTATUS_RANGE`, `SYSTEMSTATUS_METRIC` | Start on a given range in seconds (30, 60, 300, 1800, 3600, 36000, 86400, 604800, 2592000) or top plot (0 usage, 1 temperature, 2 frequency) |
 | `SYSTEMSTATUS_GPU_METRIC` | Start the GPU plots on a metric (0 utilization, 1 VRAM, 2 temperature, 3 fan, 4 power, 5 clock) |
 | `SYSTEMSTATUS_HISTORY_FILE` | Use this file for the saved history (default `~/.local/share/systemstatus/history.bin`; screenshot runs use none unless this is set) |
-| `SYSTEMSTATUS_EXPAND` | Start with plot number N expanded (0 = CPU, 1 = temperature, 2 = frequency, 3 = memory, 4 = network, then the disks, then the GPUs) |
+| `SYSTEMSTATUS_EXPAND` | Start with plot number N expanded (0 = CPU, 1 = memory, 2 = network, then the disks, then the GPUs) |
 | `SYSTEMSTATUS_SHOT=/path/prefix` | Save screenshots (`-window.png`, `-full.png`) after 20 s and quit (used for testing; runs next to a normal instance) |
 | `SYSTEMSTATUS_SHOT_SECS`, `SYSTEMSTATUS_SHOT_SIZE` | With `SYSTEMSTATUS_SHOT`: seconds to wait before the capture (default 20) and window size, for example `1900x1310` |

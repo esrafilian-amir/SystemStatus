@@ -17,6 +17,7 @@ namespace hist {
 constexpr int kTiers = 3;
 constexpr int kBucket[kTiers] = {1, 60, 600};        // seconds per slot
 constexpr int kSlots[kTiers] = {3700, 1500, 4500};   // 1 h, 25 h, 31 days (+ margin)
+constexpr int kExtra = 2;   // plotted points fetched before the start of the range: the plot runs a little behind real time, so its left edge needs older data
 }
 
 // Which tier serves a range, and how many seconds one plotted point covers (about 300-720 points per plot).
@@ -106,7 +107,8 @@ public:
         const int t = tierFor(rangeSec), n = hist::kSlots[t];
         const uint32_t *stamp = stamp_[t].data();
         const float *val = val_[t].data() + size_t(m) * n;
-        buildSeries(now, rangeSec, bucketFor(rangeSec), hist::kBucket[t], n, [&](int64_t id, int slot) -> float {
+        const int bucket = bucketFor(rangeSec);
+        buildSeries(now, rangeSec + hist::kExtra * bucket, bucket, hist::kBucket[t], n, [&](int64_t id, int slot) -> float {
             return stamp[slot] == uint32_t(id + 1) ? val[slot] : float(NAN);
         }, out);
     }
@@ -188,7 +190,8 @@ public:
         const size_t base = size_t(thread) * n;
         const uint8_t *use = use_[t].data() + base, *temp = temp_[t].data() + base;
         const uint16_t *freq = freq_[t].data() + base;
-        buildSeries(now, rangeSec, bucketFor(rangeSec), hist::kBucket[t], n, [&](int64_t id, int slot) -> float {
+        const int bucket = bucketFor(rangeSec);
+        buildSeries(now, rangeSec + hist::kExtra * bucket, bucket, hist::kBucket[t], n, [&](int64_t id, int slot) -> float {
             if (stamp[slot] != uint32_t(id + 1)) return NAN;
             if (m == Usage) return float(use[slot]) * (1.0f / 2.55f);
             if (m == Temp) return temp[slot] != 255 ? float(temp[slot]) : float(NAN);

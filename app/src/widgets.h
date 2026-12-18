@@ -2,6 +2,7 @@
 // Visual style follows GNOME System Monitor's "Resources" page.
 #pragma once
 #include <QDateTime>
+#include "history.h"
 #include <QMouseEvent>
 #include <QPainter>
 #include <QLinearGradient>
@@ -216,16 +217,21 @@ bool rerendered = false;
     // Renders background, grid and every series once per sample into content_, one sample wider than the visible plot.
     void renderContent(bool sec, int L, int R, bool compact) {
         const int W = plot_.width(), H = plot_.height();
-        const int n = series_.empty() ? 0 : int(series_[0].data.size());
+        const int nAll = series_.empty() ? 0 : int(series_[0].data.size());
+        // The first kExtra points lie before the start of the range: the plot runs a little behind real time, so the left edge
+        // needs older data to reach the axis. n = the points of the range itself.
+        extra_ = nAll - hist::kExtra >= 3 ? hist::kExtra : 0;
+        const int n = nAll - extra_;
         // content width Wp = W*n/(n-1): sliding the view by P = Wp - W pixels moves exactly one sample interval
         const int Wp = n >= 3 ? int(std::lround(double(W) * n / (n - 1))) : W;
         shift_P_ = Wp - W;
+        const int M = (1 + extra_) * shift_P_;   // left margin of the content: the extra points and one spare spacing
         contentSize_ = plot_.size();
         contentDark_ = Col::g_dark;
-        content_ = QPixmap(Wp + 2 * shift_P_, H);   // one spare spacing on each side: late samples (right), the display buffer (left)
+        content_ = QPixmap(Wp + M + shift_P_, H);   // spare spacing on the right too: late samples
         content_.fill(Qt::transparent);   // only the lines scroll; background and grid live in the static decor layer, underneath
         QPainter p(&content_);
-        p.translate(shift_P_, 0);                  // the drawing area starts one spacing in
+        p.translate(M, 0);                         // the drawing area starts after the margin
         const QRect rc(0, 0, Wp, H);
 
         // y scale from the raw samples
@@ -254,7 +260,7 @@ bool rerendered = false;
         ymax_ = ymax;
 
         // series: points every few pixels joined by a Catmull-Rom spline (smooth, like System Monitor)
-        p.setClipRect(rc.adjusted(0, 0, 1, 1));
+        p.setClipRect(QRect(-M, 0, M + Wp + shift_P_ + 1, H));
         p.setRenderHint(QPainter::Antialiasing, true);
         const bool many = series_.size() > 8;
         const double top = rc.top(), bottom = rc.bottom();
@@ -318,7 +324,7 @@ bool rerendered = false;
             // Groups are tied to absolute sample times, so their boundaries do not move when the data window moves.
             const std::vector<float> &d = series_[s].data;
             const int nn = int(d.size());
-            const double spacing = double(Wp) / std::max(1, nn);
+            const double spacing = double(Wp) / std::max(1, nn - extra_);
             const int g = many ? std::max(1, int(std::ceil(4.0 / spacing))) : 1;
             const long long absBase = (long long)(end_ / std::max(1, step_)) - (nn - 1);
             auto floorDiv = [](long long a, long long b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
@@ -335,7 +341,7 @@ bool rerendered = false;
                 const long long gid = floorDiv(absBase + i, g);
                 if (k && gid != curG) addPt();
                 curG = gid;
-                sumV += d[i]; sumX += (i + 1.0) * spacing; k++;   // the newest sample sits at the very end of the content: the line always reaches the right edge
+                sumV += d[i]; sumX += (i + 1.0 - extra_) * spacing; k++;   // the newest sample sits at the very end of the content: the line always reaches the right edge
             }
             addPt();
             flush();
@@ -355,7 +361,7 @@ bool rerendered = false;
         const int W = plot_.width();
         const double ymax = ymax_;
         // time labels (fixed, relative to now) and y labels
-        const int span = series_.empty() ? 0 : int(series_[0].data.size()) * step_;
+        const int span = series_.empty() ? 0 : (int(series_[0].data.size()) - extra_) * step_;   // the range itself, without the extra points before it
         int nt = 6;
         if (span >= 604800) nt = 7; else if (span == 300 || span == 900 || span == 36000) nt = 5;
         p.setPen(QPen(Col::grid(), 1));   // static grid: it never moves, only the plotted lines do
@@ -414,7 +420,7 @@ bool rerendered = false;
         // rendering take time) is already in place before the line has to show it. Phase 1 = the newest sample at the edge.
         static const double kDelayMs = [] { const char *e = getenv("SYSTEMSTATUS_DELAY_MS"); return e ? atof(e) : 500.0; }();
         const double ph = std::min(2.0, std::max(-1.0, (double(QDateTime::currentMSecsSinceEpoch()) - start - kDelayMs) / bs));
-        return int(std::lround((ph + 1.0) * shift_P_));   // content has one spare spacing on each side
+        return int(std::lround((ph + 1.0 + extra_) * shift_P_));   // the content has the extra points and one spare spacing on the left
     }
 
     void mouseMoveEvent(QMouseEvent *e) override {
@@ -434,8 +440,8 @@ bool rerendered = false;
         int c = hoverX_ - plot_.left();
         if (c < 0 || c >= plot_.width() || n < 1) { QToolTip::hideText(); return; }
         // pixel -> sample: sample i is drawn at (i + 1) * spacing in the content, which starts shift_P_ before the plot
-        const double spacing = double(plot_.width() + shift_P_) / n;
-        const int idx = std::min(n - 1, std::max(0, int(std::lround((c + lastOff_ - shift_P_) / spacing)) - 1));
+        const double spacing = double(plot_.width() + shift_P_) / std::max(1, n - extra_);
+        const int idx = std::min(n - 1, std::max(0, int(std::lround((c + lastOff_ - (1 + extra_) * shift_P_) / spacing)) - 1 + extra_));
         const time_t t = time_t((end_ / std::max(1, step_)) - (n - 1 - idx)) * std::max(1, step_);
         QString tip = QDateTime::fromSecsSinceEpoch(t).toString("ddd dd MMM hh:mm:ss");
         const size_t maxLines = 12;
@@ -461,7 +467,7 @@ private:
     QPixmap content_, decor_;       // pre-rendered plot area (one sample wider than the view) / labels and background
     QSize contentSize_;
     bool contentDark_ = true, dirty_ = true;
-    int shift_P_ = 0, lastOff_ = -1;
+    int shift_P_ = 0, lastOff_ = -1, extra_ = 0;
     ChartWidget *mirror_ = nullptr;   // the full-window twin of this chart
     std::function<void()> onExpand_;
     QRect iconRect_;
